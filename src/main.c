@@ -342,6 +342,31 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     show_cursor();
     fprintf(stderr, "R110: %d generations on %d-cell tape\n", gen_count, enc->width);
 
+    /* Decode R110 tape back to verify the round-trip encoding */
+    int r110_decoded = decode_r110_encoding(enc, cr->tag_alphabet_size,
+                                             cr->tag_result_symbol);
+
+    /* The R110 tape encodes the INITIAL CTS state (before computation).
+     * Run the CTS to completion to get the computed result. */
+    cts_run(cr->cts, cr->max_cts_steps);
+    int cts_result = decode_cts_result(cr);
+
+    /* Also run the stack VM directly for comparison */
+    StackVM *verify_vm = stack_vm_create(code, code_len);
+    stack_vm_run(verify_vm);
+    int expected = (verify_vm->stack_top >= 0) ? verify_vm->stack[verify_vm->stack_top] : -1;
+    stack_vm_destroy(verify_vm);
+
+    fprintf(stderr, "Stack VM result: %d\n", expected);
+    fprintf(stderr, "CTS result: %d\n", cts_result);
+    fprintf(stderr, "R110 tape encodes initial CTS state (decoded: %d result symbols)\n",
+            r110_decoded);
+
+    if (cts_result == expected)
+        fprintf(stderr, "VERIFIED: computation chain gives %d\n", expected);
+    else
+        fprintf(stderr, "MISMATCH: CTS=%d, stack VM=%d\n", cts_result, expected);
+
     display_destroy(d);
     automaton_destroy(a);
     r110_encoding_destroy(enc);

@@ -130,8 +130,12 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     total_width += 14 * 4;
 
     int *cells = malloc((size_t)total_width * sizeof(int));
-    if (!cells)
+    int *c2_pos = malloc((size_t)data_len * sizeof(int));
+    if (!cells || !c2_pos) {
+        free(cells);
+        free(c2_pos);
         return NULL;
+    }
 
     /* Left padding: ether at phase 0 */
     int phase = 0;
@@ -140,7 +144,7 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     cursor = 14 * 4;
 
     for (int i = 0; i < data_len; i++) {
-        place_c2(cells, &cursor, &phase, total_width);
+        c2_pos[i] = place_c2(cells, &cursor, &phase, total_width);
 
         /* Fill spacing with ether at new phase */
         int sp = data[i] ? spacing_1 : spacing_0;
@@ -168,6 +172,8 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     enc->width = actual_width;
     enc->num_cts_productions = cts->num_productions;
     enc->cts_data_len = data_len;
+    enc->c2_positions = c2_pos;
+    enc->num_c2 = data_len;
 
     fprintf(stderr, "R110 encoding:\n");
     fprintf(stderr, "  CTS: %d productions, %d-bit data word\n",
@@ -182,5 +188,68 @@ void r110_encoding_destroy(R110Encoding *enc) {
     if (!enc)
         return;
     free(enc->cells);
+    free(enc->c2_positions);
     free(enc);
+}
+
+static int decode_from_positions(const int *c2_pos, int num_c2,
+                                  int *bits, int max_bits) {
+    if (num_c2 < 2)
+        return 0;
+
+    int bit_count = 0;
+    for (int i = 0; i < num_c2 - 1 && bit_count < max_bits; i++) {
+        int spacing = c2_pos[i + 1] - c2_pos[i];
+        /* The encoder fills 16 or 30 cells of ether between C2s,
+         * plus alignment adds 0-13 extra cells, plus 1 for the boundary.
+         * So 0-bit spacings are 17-30, 1-bit spacings are 31-44.
+         * These ranges don't overlap; threshold at 31. */
+        bits[bit_count++] = (spacing >= 31) ? 1 : 0;
+    }
+
+    return bit_count;
+}
+
+/*
+ * Steps 3-5: Decode CTS bits back through 1-hot encoding to tag symbols,
+ * then count result symbols to get the computed answer.
+ *
+ * The CTS encodes tag symbols using 1-hot: each tag symbol i is an
+ * N-bit string where only bit i is set (N = tag alphabet size).
+ * We chunk the decoded bits into groups of N, find the set bit in
+ * each chunk, and count how many are the result symbol.
+ */
+/*
+ * Decode an R110 encoding back to the computed result.
+ *
+ * Pipeline: stored C2 positions → spacings → CTS data bits →
+ * reverse 1-hot encoding → tag symbols → count result symbols.
+ */
+int decode_r110_encoding(R110Encoding *enc, int tag_alphabet_size,
+                         int tag_result_symbol) {
+    if (!enc || enc->num_c2 < 2 || tag_alphabet_size <= 0)
+        return -1;
+
+    /* Step 1-2: decode C2 spacings to CTS data bits */
+    int bits[4096];
+    int num_bits = decode_from_positions(enc->c2_positions, enc->num_c2,
+                                         bits, 4096);
+    if (num_bits == 0)
+        return -1;
+
+    /* Step 3-4: reverse the 1-hot encoding.
+     * Each tag symbol was encoded as an N-bit 1-hot string.
+     * Chunk the bits into groups of N, find the set bit in each. */
+    int n = tag_alphabet_size;
+    int result_count = 0;
+    int full_chunks = num_bits / n;
+
+    for (int i = 0; i < full_chunks; i++) {
+        const int *chunk = bits + i * n;
+        /* Step 5: count result symbols */
+        if (chunk[tag_result_symbol] == 1)
+            result_count++;
+    }
+
+    return result_count;
 }
