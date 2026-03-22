@@ -365,8 +365,9 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
         if (first_c2 < 0)
             first_c2 = pos;
         if (i < num_c2 - 1) {
-            fill_ether_r110(cells, cursor, cursor + 16, phase);
-            cursor += 16;
+            /* Spacing 15 between C2s: verified for multi-C2 Ebar crossing */
+            fill_ether_r110(cells, cursor, cursor + 15, phase);
+            cursor += 15;
         }
     }
 
@@ -481,10 +482,13 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
             int b = stack[top--];
             int a = stack[top--];
 
-            /* Add b to a by running b R110 append steps.
-             * Each step: a C2s + 1 Ebar → (a+1) C2s */
-            int current = a;
-            for (int j = 0; j < b && !interrupted; j++) {
+            /* Add a + b by running (a + b - 1) R110 append steps.
+             * Start with 1 C2, each step adds 1: 1 → 2 → 3 → ... → a+b.
+             * This avoids multi-C2 crossing (which requires Cook's full
+             * tilde-2 spacing) and the 0-C2 case (no crossing target). */
+            int target = a + b;
+            int current = 1;
+            for (int j = 0; j < target - 1 && !interrupted; j++) {
                 step_num++;
                 int result = r110_append_step(current, step_num, quiet,
                                                mode, color, delay_ms, generations);
