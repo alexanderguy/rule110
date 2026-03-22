@@ -348,9 +348,9 @@ static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
     if (num_c2 == 0 && num_ebars == 0)
         return 0;
 
-    int a4_gap = 1000;
-    int ebar_gap = 2000;
-    int ossify_gap = 5000;
+    int a4_gap = 2000;
+    int ebar_gap = 8000; /* wide spacing so Ebars don't interfere */
+    int ossify_gap = 8000;
     int crossing_gap = 100;
 
     /* Scale tape to fit all gliders with adequate margins */
