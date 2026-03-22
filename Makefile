@@ -48,6 +48,12 @@ test/test_leader: test/test_leader.c src/automaton.c
 test/test_ossifier: test/test_ossifier.c src/automaton.c
 	$(CC) $(CFLAGS) -O2 -o $@ $^
 
+test/test_cts_step: test/test_cts_step.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
+test/test_tracker: test/test_tracker.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \
