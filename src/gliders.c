@@ -49,13 +49,11 @@ void gliders_fill_ether(int *cells, int width) {
  * For our CTS encoding:
  * - Each CTS data bit gets one C2 glider
  * - A '0' bit uses spacing of 14 cells (one ether period) between C2s
- * - A '1' bit uses spacing of 22 cells (14 + 8) between C2s
- * - Both spacings are of the form 4k+2 (14 = 4*3+2, 22 = 4*5+2),
- *   satisfying Cook's requirement for C2s to maintain ~2 relationship
+ * - A '1' bit uses spacing of 16 cells between C2s
  *
- * Two C2s separated by 14 cells (one full ether period) are verified
- * stable. The 22-cell spacing adds 8 cells (slightly more than half
- * an ether period), providing a distinguishable but stable configuration.
+ * Experimentally verified stable spacings follow the pattern 14k and
+ * 14k+2 (i.e. 14, 16, 28, 30, 42, 44, ...). Both 14 and 16 are the
+ * smallest stable pair and are verified stable over 350+ generations.
  */
 
 R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
@@ -68,7 +66,7 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     }
 
     int spacing_0 = 14;
-    int spacing_1 = 22;
+    int spacing_1 = 16;
 
     /* Calculate total width needed */
     int total_width = 14 * 4; /* left ether padding */

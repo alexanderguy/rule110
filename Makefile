@@ -33,6 +33,9 @@ test/test_stack_lang: test/test_stack_lang.c src/stack_lang.c
 test/test_compiler: test/test_compiler.c src/compiler.c src/cyclic_tag.c src/stack_lang.c
 	$(CC) $(CFLAGS) -o $@ $^
 
+test/test_gliders: test/test_gliders.c src/gliders.c src/automaton.c src/compiler.c src/cyclic_tag.c src/stack_lang.c
+	$(CC) $(CFLAGS) -o $@ $^
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \

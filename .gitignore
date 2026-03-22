@@ -6,3 +6,4 @@ test/test_display
 test/test_cyclic_tag
 test/test_stack_lang
 test/test_compiler
+test/test_gliders
