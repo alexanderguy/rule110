@@ -412,6 +412,9 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
     delay_ts.tv_sec = delay_ms / 1000;
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
 
+    int safe = tape_margin - 2000;
+    int peak_c2 = 0;
+
     for (int g = 0; g < gens && !interrupted; g++) {
         automaton_step(a);
         if (d) {
@@ -419,7 +422,18 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
                 nanosleep(&delay_ts, NULL);
             display_push_generation(d, a->cells, a->ages, tape_width);
         }
+        /* Sample C2 count periodically after the expected crossing time */
+        if (g >= cross_gens && g % 500 == 0) {
+            int c2_now = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
+            if (c2_now > peak_c2)
+                peak_c2 = c2_now;
+        }
     }
+
+    /* Final sample */
+    int c2_final = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
+    if (c2_final > peak_c2)
+        peak_c2 = c2_final;
 
     if (d) {
         display_flush(d);
@@ -427,15 +441,13 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
         show_cursor();
     }
 
-    int safe = tape_margin - 2000;
-    int c2_after = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
-    fprintf(stderr, " result: %d C2\n", c2_after);
+    fprintf(stderr, " result: %d C2 (peak)\n", peak_c2);
 
     if (d)
         display_destroy(d);
     automaton_destroy(a);
     free(cells);
-    return c2_after;
+    return peak_c2;
 }
 
 /*
