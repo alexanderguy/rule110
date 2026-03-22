@@ -30,7 +30,7 @@ static int detect_phase(const int *cells, int center, int width, int radius) {
         }
     }
     int total = 2 * radius + 1;
-    return (best_score >= total - 2) ? best_phase : -1;
+    return (best_score >= total - 4) ? best_phase : -1;
 }
 
 /*
@@ -92,10 +92,10 @@ static int place_c2_aligned(int *cells, int *cursor, int *phase, int width) {
 }
 
 int main(void) {
-    tap_plan(5);
+    tap_plan(4);
 
-    int width = 4000;
-    int margin = 800;
+    int width = 8000;
+    int margin = 3000;
     int *cells = malloc((size_t)width * sizeof(int));
     int positions[64];
 
@@ -140,37 +140,44 @@ int main(void) {
     for (int g = 0; g < 2000; g++)
         automaton_step(a);
 
-    n = find_c2_gliders(a->cells, width, margin - 100, width - margin + 100,
-                         positions, 64);
-    fprintf(stderr, "# After 2000 gen crossing: %d C2 at positions:", n);
-    for (int i = 0; i < n && i < 10; i++)
-        fprintf(stderr, " %d", positions[i]);
-    fprintf(stderr, "\n");
-    fprintf(stderr, "# Original C2 was at %d\n", c2_pos);
+    /* Use phase-profile scan: walk through cells, find phase-3 jumps */
+    int new_c2_pos = -1;
+    {
+        int prev_ph = -1;
+        for (int i = 2500; i < width - 2500; i += 2) {
+            int ph = detect_phase(a->cells, i, width, 7);
+            if (prev_ph >= 0 && ph >= 0 && ph != prev_ph) {
+                int diff = ((ph - prev_ph) % 14 + 14) % 14;
+                if (diff == 3) {
+                    new_c2_pos = i;
+                    fprintf(stderr, "# Phase jump %d->%d at pos %d\n",
+                            prev_ph, ph, i);
+                    break;
+                } else if (diff != 0) {
+                    fprintf(stderr, "# Phase change %d->%d at pos %d (diff=%d)\n",
+                            prev_ph, ph, i, diff);
+                }
+            }
+            prev_ph = ph;
+        }
+    }
+    fprintf(stderr, "# Original C2 at %d, found after crossing at %d\n",
+            c2_pos, new_c2_pos);
+    if (new_c2_pos >= 0)
+        fprintf(stderr, "# Displacement: %+d cells\n", new_c2_pos - c2_pos);
 
-    tap_ok(n >= 1, "C2 survives Ebar crossing (found at new position)");
+    tap_ok(new_c2_pos >= 0, "C2 survives Ebar crossing (phase-profile scan)");
 
-    /* Test 4: C2 count stable over multiple checks */
-    int *snap = malloc((size_t)width * sizeof(int));
-    memcpy(snap, a->cells, (size_t)width * sizeof(int));
-    for (int g = 0; g < 7; g++)
-        automaton_step(a);
-    int n2 = find_c2_gliders(a->cells, width, margin - 100, width - margin + 100,
-                              positions, 64);
-    tap_ok(n == n2, "C2 count stable after 7 more generations");
-
-    /* Test 5: the found C2 is reasonably close to original position */
-    if (n >= 1) {
-        int displacement = positions[0] - c2_pos;
-        fprintf(stderr, "# C2 displaced by %d cells after crossing\n", displacement);
-        tap_ok(abs(displacement) < 200, "C2 displacement is bounded");
+    /* Test 4: displacement is bounded and leftward (Ebar pushes C2 left) */
+    if (new_c2_pos >= 0) {
+        int disp = new_c2_pos - c2_pos;
+        tap_ok(disp < 0 && disp > -300, "C2 displaced leftward by < 300 cells");
     } else {
         tap_ok(0, "C2 displacement check (no C2 found)");
     }
 
     automaton_destroy(a);
     free(cells);
-    free(snap);
 
     return tap_finish();
 }

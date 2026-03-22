@@ -54,6 +54,9 @@ test/test_cts_step: test/test_cts_step.c src/automaton.c
 test/test_tracker: test/test_tracker.c src/automaton.c
 	$(CC) $(CFLAGS) -o $@ $^
 
+test/test_displacement: test/test_displacement.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \
