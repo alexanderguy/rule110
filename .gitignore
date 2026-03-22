@@ -8,3 +8,6 @@ test/test_stack_lang
 test/test_compiler
 test/test_gliders
 test/test_collisions
+test/test_ebar_c2_crossing
+test/test_leader
+test/test_ossifier

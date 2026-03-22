@@ -39,6 +39,15 @@ test/test_gliders: test/test_gliders.c src/gliders.c src/automaton.c src/compile
 test/test_collisions: test/test_collisions.c src/automaton.c
 	$(CC) $(CFLAGS) -o $@ $^
 
+test/test_ebar_c2_crossing: test/test_ebar_c2_crossing.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
+test/test_leader: test/test_leader.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_ossifier: test/test_ossifier.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \
