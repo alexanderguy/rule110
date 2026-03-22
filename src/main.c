@@ -35,6 +35,7 @@ static void print_usage(const char *prog) {
             "  -m MODE         simple | halfblock | braille\n"
             "  -e PROGRAM      stack program via CTS (e.g. \"push 2; push 3; add\")\n"
             "  -r PROGRAM      stack program via Rule 110 encoding\n"
+            "  -q              quiet (no visualization)\n"
             "  -c              enable color\n"
             "  -h              help\n",
             prog);
@@ -334,7 +335,7 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
  * the result -- this is the answer computed by Rule 110.
  */
 static int run_r110_mode(const char *program_text, DisplayMode mode, int color, int delay_ms,
-                         int generations) {
+                         int generations, int quiet) {
     Instruction *code = NULL;
     int code_len = 0;
     if (parse_program(program_text, &code, &code_len) != 0)
@@ -457,7 +458,7 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
         return 1;
     }
 
-    Display *d = display_create(mode, color, tape_width);
+    Display *d = quiet ? NULL : display_create(mode, color, tape_width);
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -467,7 +468,8 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     sigaction(SIGINT, &sa, NULL);
 
     setvbuf(stdout, NULL, _IOFBF, 65536);
-    hide_cursor();
+    if (d)
+        hide_cursor();
 
     fprintf(stderr, "  running %d generations of Rule 110...\n", gens);
 
@@ -475,18 +477,23 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     delay_ts.tv_sec = delay_ms / 1000;
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
 
-    display_push_generation(d, a->cells, a->ages, tape_width);
+    if (d)
+        display_push_generation(d, a->cells, a->ages, tape_width);
 
     for (int g = 0; g < gens && !interrupted; g++) {
         automaton_step(a);
-        if (delay_ms > 0)
-            nanosleep(&delay_ts, NULL);
-        display_push_generation(d, a->cells, a->ages, tape_width);
+        if (d) {
+            if (delay_ms > 0)
+                nanosleep(&delay_ts, NULL);
+            display_push_generation(d, a->cells, a->ages, tape_width);
+        }
     }
 
-    display_flush(d);
-    fflush(stdout);
-    show_cursor();
+    if (d) {
+        display_flush(d);
+        fflush(stdout);
+        show_cursor();
+    }
 
     /* Count C2s after evolution -- this is the answer from Rule 110 */
     int c2_after = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
@@ -503,7 +510,8 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     else
         fprintf(stderr, "\n  Result: %d (expected %d)\n", c2_after, expected);
 
-    display_destroy(d);
+    if (d)
+        display_destroy(d);
     automaton_destroy(a);
     free(cells);
     compile_result_destroy(cr);
@@ -518,12 +526,13 @@ int main(int argc, char *argv[]) {
     Preset preset = PRESET_SINGLE_RIGHT;
     DisplayMode mode = MODE_SIMPLE;
     int color = 0;
+    int quiet = 0;
     int width_override = 0;
     const char *program_text = NULL;
     int r110_mode = 0;
 
     int opt;
-    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:r:ch")) != -1) {
+    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:r:qch")) != -1) {
         switch (opt) {
         case 'w':
             term_width = atoi(optarg);
@@ -576,6 +585,9 @@ int main(int argc, char *argv[]) {
             program_text = optarg;
             r110_mode = 1;
             break;
+        case 'q':
+            quiet = 1;
+            break;
         case 'c':
             color = 1;
             break;
@@ -598,7 +610,7 @@ int main(int argc, char *argv[]) {
     }
 
     if (program_text && r110_mode)
-        return run_r110_mode(program_text, mode, color, delay_ms, generations);
+        return run_r110_mode(program_text, mode, color, delay_ms, generations, quiet);
     if (program_text)
         return run_program_mode(program_text, mode, color, delay_ms, term_width);
 
