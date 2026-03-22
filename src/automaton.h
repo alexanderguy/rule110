@@ -19,6 +19,7 @@ typedef enum {
 int rule110_apply(int left, int center, int right);
 
 Automaton *automaton_create(int width, Preset preset);
+Automaton *automaton_create_from_cells(const int *cells, int width);
 void automaton_step(Automaton *a);
 void automaton_destroy(Automaton *a);
 

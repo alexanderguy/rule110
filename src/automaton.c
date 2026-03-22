@@ -81,6 +81,29 @@ Automaton *automaton_create(int width, Preset preset) {
     return a;
 }
 
+Automaton *automaton_create_from_cells(const int *cells, int width) {
+    Automaton *a = malloc(sizeof(Automaton));
+    if (!a)
+        return NULL;
+
+    a->cells = malloc((size_t)width * sizeof(int));
+    a->next = calloc((size_t)width, sizeof(int));
+    a->ages = calloc((size_t)width, sizeof(int));
+    a->width = width;
+    a->generation = 0;
+
+    if (!a->cells || !a->next || !a->ages) {
+        automaton_destroy(a);
+        return NULL;
+    }
+
+    memcpy(a->cells, cells, (size_t)width * sizeof(int));
+    for (int i = 0; i < width; i++)
+        a->ages[i] = a->cells[i] ? 1 : 0;
+
+    return a;
+}
+
 void automaton_step(Automaton *a) {
     for (int i = 0; i < a->width; i++) {
         int left = (i > 0) ? a->cells[i - 1] : 0;

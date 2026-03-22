@@ -2,6 +2,7 @@
 #include "compiler.h"
 #include "cyclic_tag.h"
 #include "display.h"
+#include "gliders.h"
 #include "stack_lang.h"
 #include <limits.h>
 #include <signal.h>
@@ -32,7 +33,8 @@ static void print_usage(const char *prog) {
             "  -d DELAY_MS     delay between generations in ms (default 50, min 0)\n"
             "  -p PRESET       single-right | single-center | random | ether\n"
             "  -m MODE         simple | halfblock | braille\n"
-            "  -e PROGRAM      stack program (e.g. \"push 2; push 3; add\")\n"
+            "  -e PROGRAM      stack program via CTS (e.g. \"push 2; push 3; add\")\n"
+            "  -r PROGRAM      stack program via Rule 110 encoding\n"
             "  -c              enable color\n"
             "  -h              help\n",
             prog);
@@ -263,6 +265,90 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
     return 0;
 }
 
+static int run_r110_mode(const char *program_text, DisplayMode mode, int color, int delay_ms,
+                         int generations) {
+    Instruction *code = NULL;
+    int code_len = 0;
+    if (parse_program(program_text, &code, &code_len) != 0)
+        return 1;
+
+    CompileResult *cr = compile_to_cts(code, code_len);
+    if (!cr) {
+        fprintf(stderr, "Error: program must contain a push/push/add sequence\n");
+        free(code);
+        return 1;
+    }
+
+    R110Encoding *enc = encode_cts_to_r110(cr->cts);
+    if (!enc || !enc->cells) {
+        fprintf(stderr, "R110 encoding produced no cells (stub mode)\n");
+        r110_encoding_destroy(enc);
+        compile_result_destroy(cr);
+        free(code);
+        return 1;
+    }
+
+    Automaton *a = automaton_create_from_cells(enc->cells, enc->width);
+    if (!a) {
+        fprintf(stderr, "Failed to create automaton\n");
+        r110_encoding_destroy(enc);
+        compile_result_destroy(cr);
+        free(code);
+        return 1;
+    }
+
+    Display *d = display_create(mode, color, enc->width);
+    if (!d) {
+        fprintf(stderr, "Failed to create display\n");
+        automaton_destroy(a);
+        r110_encoding_destroy(enc);
+        compile_result_destroy(cr);
+        free(code);
+        return 1;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = sigint_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+
+    setvbuf(stdout, NULL, _IOFBF, 65536);
+    hide_cursor();
+    fflush(stdout);
+
+    struct timespec delay;
+    delay.tv_sec = delay_ms / 1000;
+    delay.tv_nsec = (delay_ms % 1000) * 1000000L;
+
+    int gen_count = 0;
+    int max_gen = generations > 0 ? generations : 1000;
+
+    display_push_generation(d, a->cells, a->ages, enc->width);
+    gen_count++;
+
+    while (!interrupted && gen_count < max_gen) {
+        if (delay_ms > 0)
+            nanosleep(&delay, NULL);
+        automaton_step(a);
+        display_push_generation(d, a->cells, a->ages, enc->width);
+        gen_count++;
+    }
+
+    display_flush(d);
+    fflush(stdout);
+    show_cursor();
+    fprintf(stderr, "R110: %d generations on %d-cell tape\n", gen_count, enc->width);
+
+    display_destroy(d);
+    automaton_destroy(a);
+    r110_encoding_destroy(enc);
+    compile_result_destroy(cr);
+    free(code);
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
     int term_width = 80;
     int generations = 0;
@@ -272,9 +358,10 @@ int main(int argc, char *argv[]) {
     int color = 0;
     int width_override = 0;
     const char *program_text = NULL;
+    int r110_mode = 0;
 
     int opt;
-    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:ch")) != -1) {
+    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:r:ch")) != -1) {
         switch (opt) {
         case 'w':
             term_width = atoi(optarg);
@@ -315,6 +402,10 @@ int main(int argc, char *argv[]) {
         case 'e':
             program_text = optarg;
             break;
+        case 'r':
+            program_text = optarg;
+            r110_mode = 1;
+            break;
         case 'c':
             color = 1;
             break;
@@ -336,6 +427,8 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    if (program_text && r110_mode)
+        return run_r110_mode(program_text, mode, color, delay_ms, generations);
     if (program_text)
         return run_program_mode(program_text, mode, color, delay_ms, term_width);
 
