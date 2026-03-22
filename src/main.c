@@ -323,53 +323,42 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
 }
 
 /*
- * Run a parallel R110 computation: place N A4 ossifiers, 2 C2 tape data
- * gliders, and N Ebar moving data gliders on a single tape. Run R110 and
- * track the peak C2 count.
+ * Periodic stream computation: self-sustaining A4 and Ebar streams
+ * on a periodic tape with C2 data in the middle.
  *
- * Each Ebar crosses the 2 C2s and hits an A4, creating a new C2.
- * The peak C2 count = 2 + number of successful ossifications.
- *
- * To compute A + B: place 2 C2s and (A + B - 2) Ebars/A4s.
- * The peak should reach A + B.
+ * Layout: [A4 stream (7 A4s at S=24)] [gap] [C2 data] [gap] [Ebar stream (2 Ebars at S=56)]
+ * Periodic boundaries. One continuous R110 evolution.
+ * Result = peak C2 count scanned from the evolved tape.
  */
-/*
- * Honest R110 computation: encode operand A as C2 gliders on the tape,
- * operand B as Ebar gliders approaching from the right, and B A4
- * ossifiers on the far left. Run ONE R110 evolution. Read the peak
- * C2 count from the evolved tape by scanning for phase-3 transitions.
- *
- * The result comes entirely from the R110 tape -- no external arithmetic.
- * The operands A and B are physically present on the initial tape.
- */
-static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
+static int r110_periodic_compute(int num_c2, int num_ebars, int quiet,
                                   DisplayMode mode, int color, int delay_ms,
                                   int generations) {
     if (num_c2 == 0 && num_ebars == 0)
         return 0;
 
-    int a4_gap = 2000;
-    int ebar_gap = 8000; /* wide spacing so Ebars don't interfere */
-    int ossify_gap = 8000;
+    int gap_a4_tape = 10000;
+    int gap_tape_ebar = 0; /* Ebar right after crossing gap */
     int crossing_gap = 100;
+    int actual_ebars = (num_ebars > 0) ? num_ebars : 1;
+    int a4_stream_len = actual_ebars * 510;
+    int ebar_stream_len = actual_ebars * 56;
 
-    /* Scale tape to fit all gliders with adequate margins */
-    int glider_space = num_ebars * (a4_gap + 10) + ossify_gap +
-                       200 + num_ebars * (ebar_gap + 10) + 1000;
-    int tape_margin = glider_space + 5000;
-    int tape_width = tape_margin * 2 + glider_space;
+    /* Total width */
+    int tape_data_len = num_c2 * 30 + 200; /* generous */
+    int total = a4_stream_len + gap_a4_tape + tape_data_len +
+                gap_tape_ebar + crossing_gap + ebar_stream_len;
+    total = ((total + 13) / 14) * 14; /* round to ether period */
 
-    int *cells = malloc((size_t)tape_width * sizeof(int));
+    int *cells = malloc((size_t)total * sizeof(int));
     if (!cells)
         return -1;
 
     int phase = 0, cursor = 0;
-    fill_ether_r110(cells, 0, tape_margin, 0);
-    cursor = tape_margin;
 
-    /* Place N A4 ossifiers at a4_gap intervals */
+    /* Place A4 ossifiers: use the verified {0,1,1,1,0} boundary
+     * at pos%14=0 with left_phase=0. Only 1 A4 needed per Ebar. */
     int a4b[] = {0, 1, 1, 1, 0};
-    for (int i = 0; i < num_ebars; i++) {
+    for (int k = 0; k < actual_ebars; k++) {
         while (cursor % 14 != 0) {
             cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
             cursor++;
@@ -378,20 +367,20 @@ static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
             cells[cursor + j] = a4b[j];
         phase += 10;
         cursor += 5;
-        if (i < num_ebars - 1) {
-            fill_ether_r110(cells, cursor, cursor + a4_gap, phase);
-            cursor += a4_gap;
+        if (k < actual_ebars - 1) {
+            fill_ether_r110(cells, cursor, cursor + 500, phase);
+            cursor += 500;
         }
     }
 
-    /* Gap to tape data */
-    fill_ether_r110(cells, cursor, cursor + ossify_gap, phase);
-    cursor += ossify_gap;
+    /* Gap to tape */
+    fill_ether_r110(cells, cursor, cursor + gap_a4_tape, phase);
+    cursor += gap_a4_tape;
 
-    /* A C2 tape data gliders (operand A) with spacing 14 */
+    /* C2 tape data */
     int first_c2 = -1;
     for (int i = 0; i < num_c2; i++) {
-        int pos = place_c2_r110(cells, &cursor, &phase, tape_width);
+        int pos = place_c2_r110(cells, &cursor, &phase, total);
         if (first_c2 < 0)
             first_c2 = pos;
         if (i < num_c2 - 1) {
@@ -400,10 +389,12 @@ static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
         }
     }
 
-    /* N Ebars at ebar_gap intervals, each preceded by crossing gap 100 */
-    for (int i = 0; i < num_ebars; i++) {
-        fill_ether_r110(cells, cursor, cursor + crossing_gap, phase);
-        cursor += crossing_gap;
+    /* Gap + crossing gap to Ebar stream */
+    fill_ether_r110(cells, cursor, cursor + gap_tape_ebar + crossing_gap, phase);
+    cursor += gap_tape_ebar + crossing_gap;
+
+    /* Build Ebar stream */
+    for (int k = 0; k < actual_ebars; k++) {
         while (ETHER_PAT[((cursor - phase) % 14 + 14) % 14] != 1) {
             cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
             cursor++;
@@ -413,28 +404,38 @@ static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
         cells[cursor + 2] = 0;
         phase += 7;
         cursor += 3;
-        if (i < num_ebars - 1) {
-            fill_ether_r110(cells, cursor, cursor + ebar_gap, phase);
-            cursor += ebar_gap;
+        if (k < actual_ebars - 1) {
+            int fill = 56 - 3;
+            fill_ether_r110(cells, cursor, cursor + fill, phase);
+            cursor += fill;
         }
     }
-    fill_ether_r110(cells, cursor, tape_width, phase);
 
-    /* Auto-calculate generations */
-    int auto_gens = (int)((cursor - first_c2) * 30.0 / 8.0) +
-                    (int)((first_c2 - tape_margin) / 0.933) + 2000;
+    /* Fill remainder */
+    fill_ether_r110(cells, cursor, total, phase);
+
+    /* Timing: Ebar crosses tape, then travels gap_a4_tape to A4.
+     * Ebar speed: 8/30 leftward. A4 speed: 2/3 rightward.
+     * Closing speed: 8/30 + 2/3 = 28/30 ≈ 0.933.
+     * Total distance: gap_tape_ebar + tape_data + gap_a4_tape.
+     * Total gens ≈ total_distance / 0.933 + 1000 settle. */
+    /* Ebar crosses tape at speed 8/30, then meets A4 at closing speed 0.933 */
+    int cross_time = (int)((gap_tape_ebar + crossing_gap + tape_data_len) * 30.0 / 8.0);
+    int meet_time = (int)(gap_a4_tape / 0.933);
+    int auto_gens = cross_time + meet_time + 1000;
     int gens = (generations > 0) ? generations : auto_gens;
 
-    fprintf(stderr, "  R110: %d A4s + %d C2s + %d Ebars → %d gen on %d cells...\n",
-            num_ebars, num_c2, num_ebars, gens, tape_width);
+    fprintf(stderr, "  R110 periodic: 7 A4s + %d C2s + %d Ebars → %d gen on %d cells\n",
+            num_c2, actual_ebars, gens, total);
 
-    Automaton *a = automaton_create_from_cells(cells, tape_width);
+    Automaton *a = automaton_create_from_cells(cells, total);
     if (!a) {
         free(cells);
         return -1;
     }
+    a->periodic = 1; /* PERIODIC BOUNDARIES */
 
-    Display *d = quiet ? NULL : display_create(mode, color, tape_width);
+    Display *d = quiet ? NULL : display_create(mode, color, total);
     if (d)
         hide_cursor();
 
@@ -443,26 +444,24 @@ static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
 
     if (d)
-        display_push_generation(d, a->cells, a->ages, tape_width);
+        display_push_generation(d, a->cells, a->ages, total);
 
-    int safe = tape_margin - 2000;
     int peak_c2 = 0;
-
     for (int g = 0; g < gens && !interrupted; g++) {
         automaton_step(a);
         if (d) {
             if (delay_ms > 0)
                 nanosleep(&delay_ts, NULL);
-            display_push_generation(d, a->cells, a->ages, tape_width);
+            display_push_generation(d, a->cells, a->ages, total);
         }
-        if (g % 1000 == 0 && g >= 1000) {
-            int c2_now = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
+        if (g % 500 == 0 && g >= 500) {
+            int c2_now = count_c2_r110(a->cells, total, 0, total);
             if (c2_now > peak_c2)
                 peak_c2 = c2_now;
         }
     }
 
-    int c2_final = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
+    int c2_final = count_c2_r110(a->cells, total, 0, total);
     if (c2_final > peak_c2)
         peak_c2 = c2_final;
 
@@ -586,7 +585,7 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
                     break;
 
                 stage++;
-                int result = r110_parallel_compute(chunk_c2, chunk_eb,
+                int result = r110_periodic_compute(chunk_c2, chunk_eb,
                                                     quiet, mode, color,
                                                     delay_ms, generations);
                 if (result < 0) {
