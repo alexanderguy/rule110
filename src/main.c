@@ -457,11 +457,7 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
         return 1;
     }
 
-    /* Display if the tape fits, otherwise just run silently */
-    Display *d = NULL;
-    if (tape_width <= 2000) {
-        d = display_create(mode, color, tape_width);
-    }
+    Display *d = display_create(mode, color, tape_width);
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -471,8 +467,7 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     sigaction(SIGINT, &sa, NULL);
 
     setvbuf(stdout, NULL, _IOFBF, 65536);
-    if (d)
-        hide_cursor();
+    hide_cursor();
 
     fprintf(stderr, "  running %d generations of Rule 110...\n", gens);
 
@@ -480,23 +475,18 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     delay_ts.tv_sec = delay_ms / 1000;
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
 
-    if (d)
-        display_push_generation(d, a->cells, a->ages, tape_width);
+    display_push_generation(d, a->cells, a->ages, tape_width);
 
     for (int g = 0; g < gens && !interrupted; g++) {
         automaton_step(a);
-        if (d) {
-            if (delay_ms > 0)
-                nanosleep(&delay_ts, NULL);
-            display_push_generation(d, a->cells, a->ages, tape_width);
-        }
+        if (delay_ms > 0)
+            nanosleep(&delay_ts, NULL);
+        display_push_generation(d, a->cells, a->ages, tape_width);
     }
 
-    if (d) {
-        display_flush(d);
-        fflush(stdout);
-        show_cursor();
-    }
+    display_flush(d);
+    fflush(stdout);
+    show_cursor();
 
     /* Count C2s after evolution -- this is the answer from Rule 110 */
     int c2_after = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
@@ -513,8 +503,7 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     else
         fprintf(stderr, "\n  Result: %d (expected %d)\n", c2_after, expected);
 
-    if (d)
-        display_destroy(d);
+    display_destroy(d);
     automaton_destroy(a);
     free(cells);
     compile_result_destroy(cr);
