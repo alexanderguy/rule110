@@ -339,7 +339,11 @@ static int r110_periodic_compute(int num_c2, int num_ebars, int quiet,
     int gap_a4_tape = 10000;
     int gap_tape_ebar = 0; /* Ebar right after crossing gap */
     int crossing_gap = 100;
-    int actual_ebars = (num_ebars > 0) ? num_ebars : 1;
+    int actual_ebars = num_ebars;
+    if (actual_ebars == 0) {
+        /* No Ebars = no computation. Just return the C2 count as-is. */
+        return num_c2;
+    }
     int a4_stream_len = actual_ebars * 510;
     int ebar_stream_len = actual_ebars * 56;
 
@@ -565,18 +569,19 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
             int stage = 0;
 
             while ((rem_a > 0 || rem_b > 0) && !interrupted) {
-                /* Take up to 2 from each source */
+                /* Each stage: up to 2 C2s + exactly 1 Ebar.
+                 * Single-Ebar stages are the verified honest primitive.
+                 * Multi-Ebar stages fail due to interference. */
                 int chunk_c2, chunk_eb;
 
                 if (rem_a > 0) {
                     chunk_c2 = (rem_a < 2) ? rem_a : 2;
-                    chunk_eb = (rem_b < 2) ? rem_b : 2;
+                    chunk_eb = (rem_b > 0) ? 1 : 0;
                     rem_a -= chunk_c2;
                     rem_b -= chunk_eb;
                 } else {
-                    /* a is exhausted; use accumulator as C2 source */
                     chunk_c2 = (acc < 2) ? acc : 2;
-                    chunk_eb = (rem_b < 2) ? rem_b : 2;
+                    chunk_eb = (rem_b > 0) ? 1 : 0;
                     acc -= chunk_c2;
                     rem_b -= chunk_eb;
                 }
