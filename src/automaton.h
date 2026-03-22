@@ -7,6 +7,7 @@ typedef struct {
     int *ages;
     int width;
     int generation;
+    int periodic; /* 1 = wrap boundaries, 0 = zero-padded */
 } Automaton;
 
 typedef enum {

@@ -57,6 +57,7 @@ Automaton *automaton_create(int width, Preset preset) {
     a->ages = calloc((size_t)width, sizeof(int));
     a->width = width;
     a->generation = 0;
+    a->periodic = 0;
 
     if (!a->cells || !a->next || !a->ages) {
         automaton_destroy(a);
@@ -91,6 +92,7 @@ Automaton *automaton_create_from_cells(const int *cells, int width) {
     a->ages = calloc((size_t)width, sizeof(int));
     a->width = width;
     a->generation = 0;
+    a->periodic = 0;
 
     if (!a->cells || !a->next || !a->ages) {
         automaton_destroy(a);
@@ -106,9 +108,15 @@ Automaton *automaton_create_from_cells(const int *cells, int width) {
 
 void automaton_step(Automaton *a) {
     for (int i = 0; i < a->width; i++) {
-        int left = (i > 0) ? a->cells[i - 1] : 0;
-        int center = a->cells[i];
-        int right = (i < a->width - 1) ? a->cells[i + 1] : 0;
+        int left, center, right;
+        center = a->cells[i];
+        if (a->periodic) {
+            left = a->cells[(i - 1 + a->width) % a->width];
+            right = a->cells[(i + 1) % a->width];
+        } else {
+            left = (i > 0) ? a->cells[i - 1] : 0;
+            right = (i < a->width - 1) ? a->cells[i + 1] : 0;
+        }
         a->next[i] = rule110_apply(left, center, right);
     }
 

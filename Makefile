@@ -59,6 +59,9 @@ test/test_multi_ossifier: test/test_multi_ossifier.c src/automaton.c
 test/test_r110_compute: test/test_r110_compute.c src/automaton.c
 	$(CC) $(CFLAGS) -O2 -o $@ $^
 
+test/test_periodic: test/test_periodic.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \

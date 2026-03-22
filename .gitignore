@@ -15,3 +15,4 @@ test/test_cts_step
 test/test_tracker
 test/test_multi_ossifier
 test/test_r110_compute
+test/test_periodic
