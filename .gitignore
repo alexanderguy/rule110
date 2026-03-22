@@ -13,3 +13,4 @@ test/test_leader
 test/test_ossifier
 test/test_cts_step
 test/test_tracker
+test/test_multi_ossifier
