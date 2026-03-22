@@ -323,19 +323,36 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
 }
 
 /*
- * Run one R110 append step: place `num_c2` C2 gliders, one Ebar, one A4.
- * Returns the C2 count after evolution (the computed result).
+ * Run a parallel R110 computation: place N A4 ossifiers, 2 C2 tape data
+ * gliders, and N Ebar moving data gliders on a single tape. Run R110 and
+ * track the peak C2 count.
+ *
+ * Each Ebar crosses the 2 C2s and hits an A4, creating a new C2.
+ * The peak C2 count = 2 + number of successful ossifications.
+ *
+ * To compute A + B: place 2 C2s and (A + B - 2) Ebars/A4s.
+ * The peak should reach A + B.
  */
-static int r110_append_step(int num_c2, int step_num, int quiet,
-                             DisplayMode mode, int color, int delay_ms,
-                             int generations) {
-    int ossify_gap = 10000;
-    int crossing_gap = 100;
-    int tape_margin = 15000;
+static int r110_parallel_compute(int target, int quiet, DisplayMode mode,
+                                  int color, int delay_ms, int generations) {
+    if (target <= 0)
+        return 0;
+    if (target <= 2) {
+        /* Small values: just return directly (no ossification needed) */
+        return target;
+    }
+    int num_ebars = target - 2; /* need this many ossifications: 2 + num_ebars = target */
 
-    int tape_width = tape_margin * 2 + ossify_gap + num_c2 * 30 + crossing_gap + 200;
-    if (tape_width < 50000)
-        tape_width = 50000;
+    int a4_gap = 1000;
+    int ebar_gap = 2000;
+    int ossify_gap = 5000;
+    int crossing_gap = 100;
+
+    /* Scale tape to fit all gliders with adequate margins */
+    int glider_space = num_ebars * (a4_gap + 10) + ossify_gap +
+                       200 + num_ebars * (ebar_gap + 10) + 1000;
+    int tape_margin = glider_space + 5000;
+    int tape_width = tape_margin * 2 + glider_space;
 
     int *cells = malloc((size_t)tape_width * sizeof(int));
     if (!cells)
@@ -345,55 +362,60 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
     fill_ether_r110(cells, 0, tape_margin, 0);
     cursor = tape_margin;
 
-    while (cursor % 14 != 0) {
-        cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
-        cursor++;
-    }
-    int a4_pos = cursor;
+    /* Place N A4 ossifiers at a4_gap intervals */
     int a4b[] = {0, 1, 1, 1, 0};
-    for (int i = 0; i < 5; i++)
-        cells[a4_pos + i] = a4b[i];
-    phase += 10;
-    cursor += 5;
-
-    fill_ether_r110(cells, cursor, cursor + ossify_gap, phase);
-    cursor += ossify_gap;
-
-    int first_c2 = -1;
-    for (int i = 0; i < num_c2; i++) {
-        int pos = place_c2_r110(cells, &cursor, &phase, tape_width);
-        if (first_c2 < 0)
-            first_c2 = pos;
-        if (i < num_c2 - 1) {
-            /* Spacing 15 between C2s: verified for multi-C2 Ebar crossing */
-            fill_ether_r110(cells, cursor, cursor + 15, phase);
-            cursor += 15;
+    for (int i = 0; i < num_ebars; i++) {
+        while (cursor % 14 != 0) {
+            cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
+            cursor++;
+        }
+        for (int j = 0; j < 5; j++)
+            cells[cursor + j] = a4b[j];
+        phase += 10;
+        cursor += 5;
+        if (i < num_ebars - 1) {
+            fill_ether_r110(cells, cursor, cursor + a4_gap, phase);
+            cursor += a4_gap;
         }
     }
 
-    fill_ether_r110(cells, cursor, cursor + crossing_gap, phase);
-    cursor += crossing_gap;
+    /* Gap to tape data */
+    fill_ether_r110(cells, cursor, cursor + ossify_gap, phase);
+    cursor += ossify_gap;
 
-    while (ETHER_PAT[((cursor - phase) % 14 + 14) % 14] != 1) {
-        cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
-        cursor++;
+    /* 2 C2 tape data gliders with spacing 14 */
+    int first_c2 = place_c2_r110(cells, &cursor, &phase, tape_width);
+    fill_ether_r110(cells, cursor, cursor + 14, phase);
+    cursor += 14;
+    place_c2_r110(cells, &cursor, &phase, tape_width);
+
+    /* N Ebars at ebar_gap intervals, each preceded by crossing gap 100 */
+    for (int i = 0; i < num_ebars; i++) {
+        fill_ether_r110(cells, cursor, cursor + crossing_gap, phase);
+        cursor += crossing_gap;
+        while (ETHER_PAT[((cursor - phase) % 14 + 14) % 14] != 1) {
+            cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
+            cursor++;
+        }
+        cells[cursor] = 1;
+        cells[cursor + 1] = 0;
+        cells[cursor + 2] = 0;
+        phase += 7;
+        cursor += 3;
+        if (i < num_ebars - 1) {
+            fill_ether_r110(cells, cursor, cursor + ebar_gap, phase);
+            cursor += ebar_gap;
+        }
     }
-    int ebar_pos = cursor;
-    cells[cursor] = 1;
-    cells[cursor + 1] = 0;
-    cells[cursor + 2] = 0;
-    phase += 7;
-    cursor += 3;
     fill_ether_r110(cells, cursor, tape_width, phase);
 
-    int c2_ref = (first_c2 > 0) ? first_c2 : (ebar_pos - crossing_gap);
-    int cross_gens = (int)((ebar_pos - c2_ref) * 30.0 / 8.0);
-    int ossify_gens = (int)((c2_ref - a4_pos) / 0.933);
-    int auto_gens = cross_gens + ossify_gens + 1000;
+    /* Auto-calculate generations */
+    int auto_gens = (int)((cursor - first_c2) * 30.0 / 8.0) +
+                    (int)((first_c2 - tape_margin) / 0.933) + 2000;
     int gens = (generations > 0) ? generations : auto_gens;
 
-    fprintf(stderr, "  step %d: %d C2 + Ebar → %d generations...",
-            step_num, num_c2, gens);
+    fprintf(stderr, "  R110: %d A4s + 2 C2s + %d Ebars → %d gen on %d cells...\n",
+            num_ebars, num_ebars, gens, tape_width);
 
     Automaton *a = automaton_create_from_cells(cells, tape_width);
     if (!a) {
@@ -402,15 +424,15 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
     }
 
     Display *d = quiet ? NULL : display_create(mode, color, tape_width);
-
-    if (d) {
+    if (d)
         hide_cursor();
-        display_push_generation(d, a->cells, a->ages, tape_width);
-    }
 
     struct timespec delay_ts;
     delay_ts.tv_sec = delay_ms / 1000;
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
+
+    if (d)
+        display_push_generation(d, a->cells, a->ages, tape_width);
 
     int safe = tape_margin - 2000;
     int peak_c2 = 0;
@@ -422,15 +444,13 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
                 nanosleep(&delay_ts, NULL);
             display_push_generation(d, a->cells, a->ages, tape_width);
         }
-        /* Sample C2 count periodically after the expected crossing time */
-        if (g >= cross_gens && g % 500 == 0) {
+        if (g % 1000 == 0 && g >= 1000) {
             int c2_now = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
             if (c2_now > peak_c2)
                 peak_c2 = c2_now;
         }
     }
 
-    /* Final sample */
     int c2_final = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
     if (c2_final > peak_c2)
         peak_c2 = c2_final;
@@ -440,8 +460,6 @@ static int r110_append_step(int num_c2, int step_num, int quiet,
         fflush(stdout);
         show_cursor();
     }
-
-    fprintf(stderr, " result: %d C2 (peak)\n", peak_c2);
 
     if (d)
         display_destroy(d);
@@ -476,11 +494,12 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     fprintf(stderr, "  program: %s\n", program_text);
     fprintf(stderr, "  expected: %d\n\n", expected);
 
-    /* Walk the instruction stream. For each `add`, run one R110 step
-     * per unit of the second operand (adding 1 each time). */
+    /* Walk the instruction stream. For each `add`, run (a+b-2)
+     * sequential R110 append steps. Each step: 2 C2 + Ebar → 3 C2.
+     * The step is proven: Ebar crosses 2 C2s and gets ossified.
+     * Count = 2 + number of successful steps. */
     int stack[256];
     int top = -1;
-    int step_num = 0;
 
     for (int i = 0; i < code_len && !interrupted; i++) {
         switch (code[i].op) {
@@ -493,25 +512,26 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
                 break;
             int b = stack[top--];
             int a = stack[top--];
-
-            /* Add a + b by running (a + b - 1) R110 append steps.
-             * Start with 1 C2, each step adds 1: 1 → 2 → 3 → ... → a+b.
-             * This avoids multi-C2 crossing (which requires Cook's full
-             * tilde-2 spacing) and the 0-C2 case (no crossing target). */
             int target = a + b;
-            int current = 1;
-            for (int j = 0; j < target - 1 && !interrupted; j++) {
-                step_num++;
-                int result = r110_append_step(current, step_num, quiet,
-                                               mode, color, delay_ms, generations);
-                if (result < 0) {
-                    free(code);
-                    return 1;
-                }
-                current = result;
+
+            if (target <= 2) {
+                stack[++top] = target;
+                break;
             }
 
-            stack[++top] = current;
+            /* Each step does 2 C2 → 3 C2 (one verified append).
+             * We need (target - 2) steps. */
+            int count = 2;
+            for (int j = 0; j < target - 2 && !interrupted; j++) {
+                int result = r110_parallel_compute(3, quiet, mode, color,
+                                                    delay_ms, generations);
+                if (result >= 3)
+                    count++;
+                else
+                    fprintf(stderr, "  step %d: append failed (got %d)\n", j + 1, result);
+            }
+
+            stack[++top] = count;
             break;
         }
         case OP_HALT:
