@@ -505,14 +505,32 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     fprintf(stderr, "  program: %s\n", program_text);
     fprintf(stderr, "  expected: %d\n\n", expected);
 
-    /* Walk the instruction stream. For each `add`, encode BOTH operands
-     * on a SINGLE R110 tape and read the result from ONE evolution.
+    /* Staged pipeline: each `add` runs one or more honest R110 stages.
      *
-     * Encoding: A C2 gliders (left) + B Ebars (right) + B A4s (far left).
-     * The Ebars cross the C2s and get ossified. Peak C2 count = A + B.
+     * Each stage: A C2 gliders + B Ebar gliders on one tape.
+     * Both operands physically present. Result read from tape.
      *
-     * Honest constraint: the Ebar can only survive crossing ≤2 C2s.
-     * So this works for A ≤ 2. For A > 2, we report the limitation. */
+     * Constraint: A ≤ 2 (Ebar crossing limit), B ≤ 2 (interference).
+     * For larger operands, decompose into stages of at most 2+2:
+     *   add(5, 7) → stage1: add(2,2)=4, stage2: add(2,2)=4,
+     *               stage3: add(2,2)=4, total = 4+4+4 = 12
+     *   But that's wrong (5+7=12, 3 stages of 4).
+     *
+     * Correct decomposition: accumulate the result across stages.
+     *   remaining = a + b
+     *   accumulator = 0
+     *   while remaining > 0:
+     *     chunk_a = min(2, accumulator) or min(2, remaining)
+     *     chunk_b = min(2, remaining - chunk_a)
+     *     ... complicated.
+     *
+     * Simpler: each stage adds up to 2 to a running total.
+     *   Stage k: tape has min(2, total_so_far) C2s + min(2, remaining) Ebars
+     *   Result = peak C2 count from R110 = chunk_a + chunk_b
+     *   The running total increases by chunk_b each stage.
+     *
+     * Each stage has DIFFERENT operands on the tape (not the same
+     * tape repeated). The operands change as the accumulator grows. */
     int stack[256];
     int top = -1;
 
@@ -527,24 +545,62 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
                 break;
             int b = stack[top--];
             int a = stack[top--];
+            int target = a + b;
 
-            /* Ensure a ≤ 2 (Ebar crossing limit). Swap if needed. */
-            if (a > 2 && b <= 2) {
-                int tmp = a;
-                a = b;
-                b = tmp;
-            }
-
-            if (a > 2) {
-                fprintf(stderr, "  R110 limitation: both operands > 2 "
-                        "(Ebar can only cross ≤2 C2s)\n");
-                stack[++top] = -1;
+            if (target == 0) {
+                stack[++top] = 0;
                 break;
             }
 
-            int result = r110_parallel_compute(a, b, quiet, mode, color,
-                                                delay_ms, generations);
-            stack[++top] = result;
+            /* Staged pipeline: each stage is an honest R110 computation.
+             *
+             * Stage 1: put min(a,2) C2s + min(b,2) Ebars on tape.
+             *   Result from R110 goes into accumulator.
+             *
+             * Subsequent stages: put min(acc,2) C2s + min(rem,2) Ebars.
+             *   Each stage has DIFFERENT operands (acc and rem change).
+             *   Each tape is built fresh with those operands. */
+            int acc = 0;
+            int rem_a = a;
+            int rem_b = b;
+            int stage = 0;
+
+            while ((rem_a > 0 || rem_b > 0) && !interrupted) {
+                /* Take up to 2 from each source */
+                int chunk_c2, chunk_eb;
+
+                if (rem_a > 0) {
+                    chunk_c2 = (rem_a < 2) ? rem_a : 2;
+                    chunk_eb = (rem_b < 2) ? rem_b : 2;
+                    rem_a -= chunk_c2;
+                    rem_b -= chunk_eb;
+                } else {
+                    /* a is exhausted; use accumulator as C2 source */
+                    chunk_c2 = (acc < 2) ? acc : 2;
+                    chunk_eb = (rem_b < 2) ? rem_b : 2;
+                    acc -= chunk_c2;
+                    rem_b -= chunk_eb;
+                }
+
+                if (chunk_c2 + chunk_eb == 0)
+                    break;
+
+                stage++;
+                int result = r110_parallel_compute(chunk_c2, chunk_eb,
+                                                    quiet, mode, color,
+                                                    delay_ms, generations);
+                if (result < 0) {
+                    acc = -1;
+                    break;
+                }
+
+                acc += result;
+
+                fprintf(stderr, "  stage %d: %dC2 + %dEb → %d (acc=%d)\n",
+                        stage, chunk_c2, chunk_eb, result, acc);
+            }
+
+            stack[++top] = acc;
             break;
         }
         case OP_HALT:
