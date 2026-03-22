@@ -333,15 +333,20 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
  * To compute A + B: place 2 C2s and (A + B - 2) Ebars/A4s.
  * The peak should reach A + B.
  */
-static int r110_parallel_compute(int target, int quiet, DisplayMode mode,
-                                  int color, int delay_ms, int generations) {
-    if (target <= 0)
+/*
+ * Honest R110 computation: encode operand A as C2 gliders on the tape,
+ * operand B as Ebar gliders approaching from the right, and B A4
+ * ossifiers on the far left. Run ONE R110 evolution. Read the peak
+ * C2 count from the evolved tape by scanning for phase-3 transitions.
+ *
+ * The result comes entirely from the R110 tape -- no external arithmetic.
+ * The operands A and B are physically present on the initial tape.
+ */
+static int r110_parallel_compute(int num_c2, int num_ebars, int quiet,
+                                  DisplayMode mode, int color, int delay_ms,
+                                  int generations) {
+    if (num_c2 == 0 && num_ebars == 0)
         return 0;
-    if (target <= 2) {
-        /* Small values: just return directly (no ossification needed) */
-        return target;
-    }
-    int num_ebars = target - 2; /* need this many ossifications: 2 + num_ebars = target */
 
     int a4_gap = 1000;
     int ebar_gap = 2000;
@@ -383,11 +388,17 @@ static int r110_parallel_compute(int target, int quiet, DisplayMode mode,
     fill_ether_r110(cells, cursor, cursor + ossify_gap, phase);
     cursor += ossify_gap;
 
-    /* 2 C2 tape data gliders with spacing 14 */
-    int first_c2 = place_c2_r110(cells, &cursor, &phase, tape_width);
-    fill_ether_r110(cells, cursor, cursor + 14, phase);
-    cursor += 14;
-    place_c2_r110(cells, &cursor, &phase, tape_width);
+    /* A C2 tape data gliders (operand A) with spacing 14 */
+    int first_c2 = -1;
+    for (int i = 0; i < num_c2; i++) {
+        int pos = place_c2_r110(cells, &cursor, &phase, tape_width);
+        if (first_c2 < 0)
+            first_c2 = pos;
+        if (i < num_c2 - 1) {
+            fill_ether_r110(cells, cursor, cursor + 14, phase);
+            cursor += 14;
+        }
+    }
 
     /* N Ebars at ebar_gap intervals, each preceded by crossing gap 100 */
     for (int i = 0; i < num_ebars; i++) {
@@ -414,8 +425,8 @@ static int r110_parallel_compute(int target, int quiet, DisplayMode mode,
                     (int)((first_c2 - tape_margin) / 0.933) + 2000;
     int gens = (generations > 0) ? generations : auto_gens;
 
-    fprintf(stderr, "  R110: %d A4s + 2 C2s + %d Ebars → %d gen on %d cells...\n",
-            num_ebars, num_ebars, gens, tape_width);
+    fprintf(stderr, "  R110: %d A4s + %d C2s + %d Ebars → %d gen on %d cells...\n",
+            num_ebars, num_c2, num_ebars, gens, tape_width);
 
     Automaton *a = automaton_create_from_cells(cells, tape_width);
     if (!a) {
@@ -494,10 +505,14 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     fprintf(stderr, "  program: %s\n", program_text);
     fprintf(stderr, "  expected: %d\n\n", expected);
 
-    /* Walk the instruction stream. For each `add`, run (a+b-2)
-     * sequential R110 append steps. Each step: 2 C2 + Ebar → 3 C2.
-     * The step is proven: Ebar crosses 2 C2s and gets ossified.
-     * Count = 2 + number of successful steps. */
+    /* Walk the instruction stream. For each `add`, encode BOTH operands
+     * on a SINGLE R110 tape and read the result from ONE evolution.
+     *
+     * Encoding: A C2 gliders (left) + B Ebars (right) + B A4s (far left).
+     * The Ebars cross the C2s and get ossified. Peak C2 count = A + B.
+     *
+     * Honest constraint: the Ebar can only survive crossing ≤2 C2s.
+     * So this works for A ≤ 2. For A > 2, we report the limitation. */
     int stack[256];
     int top = -1;
 
@@ -512,26 +527,24 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
                 break;
             int b = stack[top--];
             int a = stack[top--];
-            int target = a + b;
 
-            if (target <= 2) {
-                stack[++top] = target;
+            /* Ensure a ≤ 2 (Ebar crossing limit). Swap if needed. */
+            if (a > 2 && b <= 2) {
+                int tmp = a;
+                a = b;
+                b = tmp;
+            }
+
+            if (a > 2) {
+                fprintf(stderr, "  R110 limitation: both operands > 2 "
+                        "(Ebar can only cross ≤2 C2s)\n");
+                stack[++top] = -1;
                 break;
             }
 
-            /* Each step does 2 C2 → 3 C2 (one verified append).
-             * We need (target - 2) steps. */
-            int count = 2;
-            for (int j = 0; j < target - 2 && !interrupted; j++) {
-                int result = r110_parallel_compute(3, quiet, mode, color,
-                                                    delay_ms, generations);
-                if (result >= 3)
-                    count++;
-                else
-                    fprintf(stderr, "  step %d: append failed (got %d)\n", j + 1, result);
-            }
-
-            stack[++top] = count;
+            int result = r110_parallel_compute(a, b, quiet, mode, color,
+                                                delay_ms, generations);
+            stack[++top] = result;
             break;
         }
         case OP_HALT:
