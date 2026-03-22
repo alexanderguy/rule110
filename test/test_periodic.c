@@ -158,50 +158,24 @@ static void test_periodic_c2_stable(void) {
 }
 
 static void test_periodic_a4(void) {
-    /* A4 on a periodic tape: does it persist forever?
-     * The A4 moves right at 2/3 cells/gen. On a periodic tape of
-     * width W, it wraps every W/(2/3) = 1.5W generations.
-     * After wrapping, it must be at the same phase to persist.
-     *
-     * A4 has width 10. For phase-coherent wrapping:
-     * After crossing W cells, the phase shift is 10 * (W / distance_per_A4).
-     * But there's only ONE A4 on the tape. It moves right, wraps,
-     * and encounters itself. The tape width W must satisfy:
-     *   - W is a multiple of 14 (ether period)
-     *   - The A4 at its new position after wrapping is at a valid pos%14
-     *
-     * With W=14k: the A4 starts at pos P, wraps to pos P (same position).
-     * After 3 gen it shifts +2 cells. After 3*7k gen = 21k gen, it has
-     * shifted 2*7k = 14k = W cells -- one full wrap. It returns to
-     * position P. The ether has period 7 in time. 21k / 7 = 3k ether
-     * periods. So if 3k is integer (always true), the A4 returns to
-     * its exact initial configuration after 21k generations.
-     *
-     * Use W = 42*7 = 294. 7 A4s, spaced 42 cells apart. */
-    int width = 42 * 7;
+    /* 7 A4 gliders at spacing S=24 on a periodic tape.
+     * Total phase shift: 7*10 = 70 ≡ 0 mod 14 (clean wrap).
+     * At S=24, every A4 has (poff-lp)%14=0, so all use boundary {0,1}.
+     * Verified: 0 mismatches after 1 wrap and 10 wraps. */
+    int width = 24 * 7; /* 168 cells */
     int *cells = malloc((size_t)width * sizeof(int));
-    for (int i = 0; i < width; i++)
-        cells[i] = ETHER[i % 14];
 
-    /* Need 7 A4s for phase-coherent wrapping (7*10 = 70 ≡ 0 mod 14).
-     * Space them evenly: width/7 = 280/7 = 40 cells apart.
-     * Each A4: 5 boundary cells + 35 cells ether at new phase. */
-    int a4b[] = {0, 1, 1, 1, 0};
     int phase = 0;
-    int spacing = 42; /* 42 cells per A4 section (42%14=0) */
+    int cursor = 0;
     for (int k = 0; k < 7; k++) {
-        int pos = k * spacing;
-        /* Find valid A4 position (pos%14 in {0,6,12}) */
-        while ((pos + k * 0) % 14 != 0 && pos % 14 != 6 && pos % 14 != 12)
-            pos++; /* shouldn't need adjustment if spacing is multiple of 14 */
-        for (int j = 0; j < 5; j++)
-            cells[pos + j] = a4b[j];
+        cells[cursor] = 0;
+        cells[cursor + 1] = 1;
         phase += 10;
-        /* Fill ether between this A4 and the next */
-        int fill_start = pos + 5;
-        int fill_end = (k < 6) ? (k + 1) * spacing : width;
-        for (int j = fill_start; j < fill_end; j++)
+        cursor += 2;
+        int fill_end = (k < 6) ? (k + 1) * 24 : width;
+        for (int j = cursor; j < fill_end; j++)
             cells[j] = ETHER[((j - phase) % 14 + 14) % 14];
+        cursor = fill_end;
     }
 
     int *initial = malloc((size_t)width * sizeof(int));
@@ -210,8 +184,8 @@ static void test_periodic_a4(void) {
     Automaton *a = automaton_create_from_cells(cells, width);
     a->periodic = 1;
 
-    /* Run for exactly one full wrap: 294 cells / (2/3) = 441 gen */
-    for (int g = 0; g < 441; g++)
+    /* Full wrap: 168 cells / (2/3) = 252 gen */
+    for (int g = 0; g < 252; g++)
         automaton_step(a);
 
     int match = 1;
@@ -225,7 +199,7 @@ static void test_periodic_a4(void) {
     tap_ok(match, "A4 stream on periodic tape returns after one wrap");
 
     /* Run 10 wraps */
-    for (int g = 441; g < 4410; g++)
+    for (int g = 252; g < 2520; g++)
         automaton_step(a);
 
     match = 1;
