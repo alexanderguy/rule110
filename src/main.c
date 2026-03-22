@@ -323,8 +323,10 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     delay.tv_nsec = (delay_ms % 1000) * 1000000L;
 
     int gen_count = 0;
-    int infinite = (generations == 0);
-    int max_gen = infinite ? INT_MAX : generations;
+    /* Default: show one ether period (7 generations) to demonstrate
+     * the glider structure, then stop and print the result.
+     * Use -g N to run longer. */
+    int max_gen = (generations == 0) ? 7 : generations;
 
     display_push_generation(d, a->cells, a->ages, enc->width);
     gen_count++;
