@@ -1,0 +1,50 @@
+CC = clang
+CFLAGS = -Wall -Wextra -Werror -std=c11 -pedantic
+
+SRCS = src/main.c src/automaton.c src/display.c src/cyclic_tag.c src/stack_lang.c src/compiler.c src/gliders.c
+OBJS = $(SRCS:.c=.o)
+
+TEST_SRCS = $(wildcard test/test_*.c)
+TEST_BINS = $(TEST_SRCS:.c=)
+
+all: rule110
+
+rule110: $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $^
+
+src/%.o: src/%.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+test/test_rule: test/test_rule.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_step: test/test_step.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_display: test/test_display.c src/display.c src/automaton.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_cyclic_tag: test/test_cyclic_tag.c src/cyclic_tag.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_stack_lang: test/test_stack_lang.c src/stack_lang.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test/test_compiler: test/test_compiler.c src/compiler.c src/cyclic_tag.c src/stack_lang.c
+	$(CC) $(CFLAGS) -o $@ $^
+
+test: $(TEST_BINS)
+	@failed=0; \
+	for t in $(TEST_BINS); do \
+		echo "=== $$t ==="; \
+		./$$t || failed=1; \
+	done; \
+	if [ $$failed -eq 1 ]; then exit 1; fi
+
+format:
+	clang-format -i src/*.c src/*.h test/*.c test/*.h
+
+clean:
+	rm -f rule110 $(OBJS) $(TEST_BINS)
+
+.PHONY: all test format clean

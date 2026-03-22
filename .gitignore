@@ -1,0 +1,8 @@
+rule110
+src/*.o
+test/test_rule
+test/test_step
+test/test_display
+test/test_cyclic_tag
+test/test_stack_lang
+test/test_compiler
