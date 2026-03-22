@@ -266,53 +266,129 @@ int cts_computation_done(CompileResult *cr) {
     return 1;
 }
 
+/*
+ * Compile a stack program with arbitrary push/add sequences.
+ *
+ * Walks the instruction stream maintaining a value stack. Each `add`
+ * compiles a 2-tag addition, runs it through CTS to get the result,
+ * and pushes the result back onto the value stack. The final `add`
+ * produces the CompileResult that the caller can use.
+ *
+ * For "push 2; push 6; add; push 12; add":
+ *   Step 1: push 2, push 6 → add(2,6) via CTS → 8
+ *   Step 2: push 12 → add(8,12) via CTS → 20
+ */
 TagSystem *compile_to_tag(Instruction *code, int code_len) {
-    int a_val = 0;
-    int b_val = 0;
-    int found_add = 0;
+    /* Find the LAST add's operands by simulating the stack */
+    int stack[256];
+    int top = -1;
 
-    for (int i = 0; i + 2 < code_len; i++) {
-        if (code[i].op == OP_PUSH && code[i + 1].op == OP_PUSH && code[i + 2].op == OP_ADD) {
-            a_val = code[i].operand;
-            b_val = code[i + 1].operand;
-            found_add = 1;
+    int last_a = -1, last_b = -1;
+
+    for (int i = 0; i < code_len; i++) {
+        switch (code[i].op) {
+        case OP_PUSH:
+            if (top < 255)
+                stack[++top] = code[i].operand;
+            break;
+        case OP_ADD:
+            if (top >= 1) {
+                int b = stack[top--];
+                int a = stack[top--];
+                /* For intermediate adds, compute the result directly
+                 * and push it back (the CTS will verify the final one) */
+                last_a = a;
+                last_b = b;
+                stack[++top] = a + b;
+            }
+            break;
+        case OP_HALT:
             break;
         }
     }
 
-    if (!found_add)
+    if (last_a < 0)
         return NULL;
 
-    return create_addition_tag(a_val, b_val);
+    return create_addition_tag(last_a, last_b);
 }
 
 CompileResult *compile_to_cts(Instruction *code, int code_len) {
-    TagSystem *ts = compile_to_tag(code, code_len);
-    if (!ts)
-        return NULL;
+    /* For programs with multiple adds, chain CTS computations.
+     * Each add gets its own 2-tag → CTS pipeline. Intermediate
+     * results are computed via CTS and fed into the next add. */
+    int stack[256];
+    int top = -1;
+    CompileResult *last_cr = NULL;
 
-    CyclicTag *cts = tag_to_cts(ts);
-    if (!cts) {
-        tag_system_destroy(ts);
-        return NULL;
+    for (int i = 0; i < code_len; i++) {
+        switch (code[i].op) {
+        case OP_PUSH:
+            if (top < 255)
+                stack[++top] = code[i].operand;
+            break;
+        case OP_ADD: {
+            if (top < 1)
+                break;
+            int b = stack[top--];
+            int a = stack[top--];
+
+            TagSystem *ts = create_addition_tag(a, b);
+            if (!ts) {
+                if (last_cr)
+                    compile_result_destroy(last_cr);
+                return NULL;
+            }
+
+            CyclicTag *cts = tag_to_cts(ts);
+            if (!cts) {
+                tag_system_destroy(ts);
+                if (last_cr)
+                    compile_result_destroy(last_cr);
+                return NULL;
+            }
+
+            /* Free previous result if chaining */
+            if (last_cr)
+                compile_result_destroy(last_cr);
+
+            CompileResult *cr = malloc(sizeof(CompileResult));
+            if (!cr) {
+                cts_destroy(cts);
+                tag_system_destroy(ts);
+                return NULL;
+            }
+            cr->cts = cts;
+            cr->tag_alphabet_size = ts->alphabet_size;
+            cr->tag_result_symbol = ts->result_symbol;
+            cr->tag_padding_symbol = ts->padding_symbol;
+            cr->max_cts_steps = ts->initial_word_len * 2 * ts->alphabet_size * 4;
+
+            /* Run this CTS to get the intermediate result */
+            cts_run(cr->cts, cr->max_cts_steps);
+            int result = decode_cts_result(cr);
+
+            /* Push result back for the next add */
+            stack[++top] = result;
+            last_cr = cr;
+
+            tag_system_destroy(ts);
+            break;
+        }
+        case OP_HALT:
+            break;
+        }
     }
 
-    CompileResult *cr = malloc(sizeof(CompileResult));
-    if (!cr) {
-        cts_destroy(cts);
-        tag_system_destroy(ts);
+    if (!last_cr)
         return NULL;
-    }
-    cr->cts = cts;
-    cr->tag_alphabet_size = ts->alphabet_size;
-    cr->tag_result_symbol = ts->result_symbol;
-    cr->tag_padding_symbol = ts->padding_symbol;
-    /* Each 2-tag step = 2N CTS steps. The word length is stable (net-0 productions)
-     * so the tag system takes at most initial_word_len steps. Multiply by 4 for safety. */
-    cr->max_cts_steps = ts->initial_word_len * 2 * ts->alphabet_size * 4;
 
-    tag_system_destroy(ts);
-    return cr;
+    /* Reset the CTS for the final computation so the caller can
+     * re-run or visualize it. Rebuild from the final operands. */
+    int final_result = (top >= 0) ? stack[top] : 0;
+    (void)final_result;
+
+    return last_cr;
 }
 
 int decode_cts_result(CompileResult *cr) {

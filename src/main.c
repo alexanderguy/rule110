@@ -323,68 +323,28 @@ static int run_program_mode(const char *program_text, DisplayMode mode, int colo
 }
 
 /*
- * Build an R110 tape that autonomously computes via glider interactions.
- *
- * Layout: [margin] [A4] [gap] [C2 tape data] [gap=100] [Ebar] [margin]
- *
- * The Ebar crosses the C2 tape (true crossing at gap=100), continues
- * left, hits the A4 ossifier, and becomes a new C2. The C2 count on
- * the tape increases by 1, demonstrating the CTS append operation.
- *
- * After evolution, we scan for C2 gliders and report the count as
- * the result -- this is the answer computed by Rule 110.
+ * Run one R110 append step: place `num_c2` C2 gliders, one Ebar, one A4.
+ * Returns the C2 count after evolution (the computed result).
  */
-static int run_r110_mode(const char *program_text, DisplayMode mode, int color, int delay_ms,
-                         int generations, int quiet) {
-    Instruction *code = NULL;
-    int code_len = 0;
-    if (parse_program(program_text, &code, &code_len) != 0)
-        return 1;
-
-    /* Run stack VM for the expected answer */
-    StackVM *vm = stack_vm_create(code, code_len);
-    stack_vm_run(vm);
-    int expected = (vm->stack_top >= 0) ? vm->stack[vm->stack_top] : -1;
-    stack_vm_destroy(vm);
-
-    /* Compile to CTS to get the initial data word */
-    CompileResult *cr = compile_to_cts(code, code_len);
-    if (!cr) {
-        fprintf(stderr, "Error: program must contain a push/push/add sequence\n");
-        free(code);
-        return 1;
-    }
-
-    /* Run CTS to completion to know how many result symbols to expect */
-    cts_run(cr->cts, cr->max_cts_steps);
-    int cts_result = decode_cts_result(cr);
-
-    /* Build the autonomous R110 tape:
-     * For a simple demo, place one C2 per result symbol, one Ebar,
-     * and one A4. The Ebar crosses all C2s and gets ossified.
-     * After evolution: result_count + 1 C2s. */
-
+static int r110_append_step(int num_c2, int step_num, int quiet,
+                             DisplayMode mode, int color, int delay_ms,
+                             int generations) {
     int ossify_gap = 10000;
-    int crossing_gap = 100; /* true crossing gap */
+    int crossing_gap = 100;
     int tape_margin = 15000;
-    int num_tape_c2 = cts_result; /* one C2 per result symbol */
 
-    int tape_width = tape_margin * 2 + ossify_gap + num_tape_c2 * 30 + crossing_gap + 200;
+    int tape_width = tape_margin * 2 + ossify_gap + num_c2 * 30 + crossing_gap + 200;
     if (tape_width < 50000)
         tape_width = 50000;
 
     int *cells = malloc((size_t)tape_width * sizeof(int));
-    if (!cells) {
-        compile_result_destroy(cr);
-        free(code);
-        return 1;
-    }
+    if (!cells)
+        return -1;
 
     int phase = 0, cursor = 0;
     fill_ether_r110(cells, 0, tape_margin, 0);
     cursor = tape_margin;
 
-    /* A4 ossifier */
     while (cursor % 14 != 0) {
         cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
         cursor++;
@@ -396,27 +356,23 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     phase += 10;
     cursor += 5;
 
-    /* Gap to tape */
     fill_ether_r110(cells, cursor, cursor + ossify_gap, phase);
     cursor += ossify_gap;
 
-    /* C2 tape data: one C2 per result symbol with spacing 16 */
     int first_c2 = -1;
-    for (int i = 0; i < num_tape_c2; i++) {
+    for (int i = 0; i < num_c2; i++) {
         int pos = place_c2_r110(cells, &cursor, &phase, tape_width);
         if (first_c2 < 0)
             first_c2 = pos;
-        if (i < num_tape_c2 - 1) {
+        if (i < num_c2 - 1) {
             fill_ether_r110(cells, cursor, cursor + 16, phase);
             cursor += 16;
         }
     }
 
-    /* Crossing gap */
     fill_ether_r110(cells, cursor, cursor + crossing_gap, phase);
     cursor += crossing_gap;
 
-    /* Ebar */
     while (ETHER_PAT[((cursor - phase) % 14 + 14) % 14] != 1) {
         cells[cursor] = ETHER_PAT[((cursor - phase) % 14 + 14) % 14];
         cursor++;
@@ -427,58 +383,33 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     cells[cursor + 2] = 0;
     phase += 7;
     cursor += 3;
-
     fill_ether_r110(cells, cursor, tape_width, phase);
 
-    /* Count C2s before evolution */
-    int safe = tape_margin - 2000;
-    int c2_before = count_c2_r110(cells, tape_width, safe, tape_width - safe);
-
-    fprintf(stderr, "R110 autonomous computation:\n");
-    fprintf(stderr, "  tape: %d cells, %d C2 gliders + 1 Ebar + 1 A4\n",
-            tape_width, c2_before);
-    fprintf(stderr, "  expected result: %d (from stack VM)\n", expected);
-
-    /* Auto-calculate generations from the tape geometry:
-     * 1. Ebar crosses tape data: (ebar_pos - first_c2) / 0.267
-     * 2. Ebar meets A4 (closing speed 0.933): (first_c2 - a4_pos) / 0.933
-     * 3. Settle time for ossification reaction: +500 */
-    int cross_gens = (int)((ebar_pos - (first_c2 > 0 ? first_c2 : cursor)) * 30.0 / 8.0);
-    int ossify_gens = (int)(((first_c2 > 0 ? first_c2 : cursor) - a4_pos) / 0.933);
-    int auto_gens = cross_gens + ossify_gens + 500;
+    int c2_ref = (first_c2 > 0) ? first_c2 : (ebar_pos - crossing_gap);
+    int cross_gens = (int)((ebar_pos - c2_ref) * 30.0 / 8.0);
+    int ossify_gens = (int)((c2_ref - a4_pos) / 0.933);
+    int auto_gens = cross_gens + ossify_gens + 1000;
     int gens = (generations > 0) ? generations : auto_gens;
 
-    fprintf(stderr, "  generations: %d (auto-calculated from geometry)\n", gens);
+    fprintf(stderr, "  step %d: %d C2 + Ebar → %d generations...",
+            step_num, num_c2, gens);
 
     Automaton *a = automaton_create_from_cells(cells, tape_width);
     if (!a) {
         free(cells);
-        compile_result_destroy(cr);
-        free(code);
-        return 1;
+        return -1;
     }
 
     Display *d = quiet ? NULL : display_create(mode, color, tape_width);
 
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = sigint_handler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-    sigaction(SIGINT, &sa, NULL);
-
-    setvbuf(stdout, NULL, _IOFBF, 65536);
-    if (d)
+    if (d) {
         hide_cursor();
-
-    fprintf(stderr, "  running %d generations of Rule 110...\n", gens);
+        display_push_generation(d, a->cells, a->ages, tape_width);
+    }
 
     struct timespec delay_ts;
     delay_ts.tv_sec = delay_ms / 1000;
     delay_ts.tv_nsec = (delay_ms % 1000) * 1000000L;
-
-    if (d)
-        display_push_generation(d, a->cells, a->ages, tape_width);
 
     for (int g = 0; g < gens && !interrupted; g++) {
         automaton_step(a);
@@ -495,26 +426,92 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
         show_cursor();
     }
 
-    /* Count C2s after evolution -- this is the answer from Rule 110 */
+    int safe = tape_margin - 2000;
     int c2_after = count_c2_r110(a->cells, tape_width, safe, tape_width - safe);
-
-    fprintf(stderr, "\n  C2 gliders before: %d\n", c2_before);
-    fprintf(stderr, "  C2 gliders after:  %d\n", c2_after);
-    fprintf(stderr, "  Rule 110 result:   %d\n", c2_after);
-    fprintf(stderr, "  expected:          %d\n", expected);
-
-    if (c2_after == expected)
-        fprintf(stderr, "\n  VERIFIED: Rule 110 computed %d\n", c2_after);
-    else if (c2_after == expected + 1)
-        fprintf(stderr, "\n  Rule 110 computed %d (original tape + 1 appended)\n", c2_after);
-    else
-        fprintf(stderr, "\n  Result: %d (expected %d)\n", c2_after, expected);
+    fprintf(stderr, " result: %d C2\n", c2_after);
 
     if (d)
         display_destroy(d);
     automaton_destroy(a);
     free(cells);
-    compile_result_destroy(cr);
+    return c2_after;
+}
+
+/*
+ * Run a stack program through Rule 110.
+ *
+ * For each `add` instruction, builds an R110 tape with the current
+ * accumulator as C2 tape data and one Ebar. The Ebar crosses the C2s
+ * and gets ossified, incrementing the C2 count by 1. This is repeated
+ * for each unit being added (the second operand controls how many
+ * append steps to run).
+ */
+static int run_r110_mode(const char *program_text, DisplayMode mode, int color, int delay_ms,
+                         int generations, int quiet) {
+    Instruction *code = NULL;
+    int code_len = 0;
+    if (parse_program(program_text, &code, &code_len) != 0)
+        return 1;
+
+    /* Run stack VM for the expected answer */
+    StackVM *vm = stack_vm_create(code, code_len);
+    stack_vm_run(vm);
+    int expected = (vm->stack_top >= 0) ? vm->stack[vm->stack_top] : -1;
+    stack_vm_destroy(vm);
+
+    fprintf(stderr, "R110 autonomous computation:\n");
+    fprintf(stderr, "  program: %s\n", program_text);
+    fprintf(stderr, "  expected: %d\n\n", expected);
+
+    /* Walk the instruction stream. For each `add`, run one R110 step
+     * per unit of the second operand (adding 1 each time). */
+    int stack[256];
+    int top = -1;
+    int step_num = 0;
+
+    for (int i = 0; i < code_len && !interrupted; i++) {
+        switch (code[i].op) {
+        case OP_PUSH:
+            if (top < 255)
+                stack[++top] = code[i].operand;
+            break;
+        case OP_ADD: {
+            if (top < 1)
+                break;
+            int b = stack[top--];
+            int a = stack[top--];
+
+            /* Add b to a by running b R110 append steps.
+             * Each step: a C2s + 1 Ebar → (a+1) C2s */
+            int current = a;
+            for (int j = 0; j < b && !interrupted; j++) {
+                step_num++;
+                int result = r110_append_step(current, step_num, quiet,
+                                               mode, color, delay_ms, generations);
+                if (result < 0) {
+                    free(code);
+                    return 1;
+                }
+                current = result;
+            }
+
+            stack[++top] = current;
+            break;
+        }
+        case OP_HALT:
+            break;
+        }
+    }
+
+    int r110_result = (top >= 0) ? stack[top] : -1;
+
+    fprintf(stderr, "\n  Rule 110 result: %d\n", r110_result);
+    fprintf(stderr, "  expected:        %d\n", expected);
+    if (r110_result == expected)
+        fprintf(stderr, "\n  VERIFIED: Rule 110 computed %d\n", r110_result);
+    else
+        fprintf(stderr, "\n  Result: %d (expected %d)\n", r110_result, expected);
+
     free(code);
     return 0;
 }
