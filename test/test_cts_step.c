@@ -78,7 +78,7 @@ static int detect_phase(const int *cells, int pos, int width) {
             best_phase = p;
         }
     }
-    return (best_score >= 10) ? best_phase : -1;
+    return (best_score >= 12) ? best_phase : -1;
 }
 
 /*
@@ -89,14 +89,16 @@ static int scan_for_c2(const int *cells, int width, int scan_start,
                        int scan_end) {
     int c2_count = 0;
     int prev_phase = -1;
+    int last_c2_pos = -100;
 
-    for (int x = scan_start; x < scan_end; x += 7) {
+    for (int x = scan_start; x < scan_end; x += 1) {
         int ph = detect_phase(cells, x, width);
         if (prev_phase >= 0 && ph >= 0 && ph != prev_phase) {
             int diff = ((ph - prev_phase) % 14 + 14) % 14;
-            if (diff == 3) {
+            if (diff == 3 && x - last_c2_pos > 14) {
                 c2_count++;
-                fprintf(stderr, "#   C2 at x ~ %d (phase %d -> %d)\n",
+                last_c2_pos = x;
+                fprintf(stderr, "#   C2 detected at x ~ %d (phase %d -> %d)\n",
                         x, prev_phase, ph);
             }
         }

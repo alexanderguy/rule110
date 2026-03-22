@@ -11,3 +11,5 @@ test/test_collisions
 test/test_ebar_c2_crossing
 test/test_leader
 test/test_ossifier
+test/test_cts_step
+test/test_tracker
