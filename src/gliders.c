@@ -21,18 +21,15 @@ static const int ETHER[] = {0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1};
  * C2 glider: stationary, width 3, period (7, 0)
  * Boundary: single 1 cell at the seam between ether phase 0 and phase 3.
  * Verified stable over 700+ generations.
+ *
+ * Other verified glider patterns (for future use in full Cook construction):
+ *   C1 glider: stationary, width 9, period (7, 0), boundary {0, 0, 0}
+ *   A glider:  rightward v=2/3, width 6, period (3, +2), boundary {0}
+ *   Ē glider:  leftward v=-8/30, width 7, period (30, -8), boundary {1, 0, 0}
  */
 static const int C2_BOUNDARY[] = {1};
 static const int C2_BOUNDARY_LEN = 1;
 static const int C2_WIDTH = 3;
-
-/*
- * Other verified glider patterns (for future use in full Cook construction):
- *
- * C1 glider: stationary, width 9, period (7, 0), boundary {0, 0, 0}
- * A glider:  rightward v=2/3, width 6, period (3, +2), boundary {0}
- * Ē glider:  leftward v=-8/30, width 7, period (30, -8), boundary {1, 0, 0}
- */
 
 static void fill_ether_phase(int *cells, int start, int end, int phase) {
     for (int i = start; i < end; i++)
@@ -43,16 +40,6 @@ void gliders_fill_ether(int *cells, int width) {
     fill_ether_phase(cells, 0, width, 0);
 }
 
-int gliders_place_c2(int *cells, int width, int pos, int left_phase) {
-    /* Fill ether up to the C2 position with current phase */
-    /* Place boundary */
-    for (int i = 0; i < C2_BOUNDARY_LEN && pos + i < width; i++)
-        cells[pos + i] = C2_BOUNDARY[i];
-
-    /* Return new phase (shifted by C2 width) */
-    return left_phase + C2_WIDTH;
-}
-
 /*
  * Encode CTS data word as C2 gliders on ether.
  *
@@ -61,17 +48,14 @@ int gliders_place_c2(int *cells, int width, int pos, int left_phase) {
  *
  * For our CTS encoding:
  * - Each CTS data bit gets one C2 glider
- * - A '1' bit is encoded with wider spacing (18 cells between C2s)
- * - A '0' bit is encoded with narrower spacing (10 cells between C2s)
- * - These spacings are chosen so that C2s maintain the required ~2
- *   relationship (spacings of form 4k+2) per Cook's analysis
+ * - A '0' bit uses spacing of 14 cells (one ether period) between C2s
+ * - A '1' bit uses spacing of 22 cells (14 + 8) between C2s
+ * - Both spacings are of the form 4k+2 (14 = 4*3+2, 22 = 4*5+2),
+ *   satisfying Cook's requirement for C2s to maintain ~2 relationship
  *
- * The spacing values (10 and 18) are both of the form 4k+2:
- *   10 = 4*2 + 2
- *   18 = 4*4 + 2
- *
- * Two C2s separated by exactly 14 cells (one ether period) are verified
- * stable. 10 and 18 are both multiples of the required spacing modulus.
+ * Two C2s separated by 14 cells (one full ether period) are verified
+ * stable. The 22-cell spacing adds 8 cells (slightly more than half
+ * an ether period), providing a distinguishable but stable configuration.
  */
 
 R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
@@ -83,9 +67,8 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
         return NULL;
     }
 
-    /* Spacing for 0-bit and 1-bit between C2 gliders */
     int spacing_0 = 14;
-    int spacing_1 = 14 + 8;
+    int spacing_1 = 22;
 
     /* Calculate total width needed */
     int total_width = 14 * 4; /* left ether padding */
@@ -97,24 +80,22 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     if (!cells)
         return NULL;
 
-    /* Fill everything with ether first */
-    fill_ether_phase(cells, 0, total_width, 0);
-
-    /* Place C2 gliders */
+    /* Place C2 gliders with ether between them */
     int phase = 0;
-    int cursor = 14 * 4; /* start after left padding */
+    int cursor = 0;
+
+    /* Left padding: ether at phase 0 */
+    fill_ether_phase(cells, 0, 14 * 4, 0);
+    cursor = 14 * 4;
 
     for (int i = 0; i < data_len; i++) {
-        /* Fill ether with current phase up to this C2 */
-        fill_ether_phase(cells, cursor > 0 ? cursor : 0, cursor + C2_BOUNDARY_LEN, phase);
-
         /* Place C2 boundary */
         for (int j = 0; j < C2_BOUNDARY_LEN && cursor + j < total_width; j++)
             cells[cursor + j] = C2_BOUNDARY[j];
         phase += C2_WIDTH;
         cursor += C2_BOUNDARY_LEN;
 
-        /* Add spacing (ether at new phase) */
+        /* Fill spacing with ether at new phase */
         int sp = data[i] ? spacing_1 : spacing_0;
         fill_ether_phase(cells, cursor, cursor + sp, phase);
         cursor += sp;
@@ -135,9 +116,10 @@ R110Encoding *encode_cts_to_r110(CyclicTag *cts) {
     enc->cts_data_len = data_len;
 
     fprintf(stderr, "R110 encoding:\n");
-    fprintf(stderr, "  CTS: %d productions, %d-bit data word\n", cts->num_productions, data_len);
-    fprintf(stderr, "  R110 tape: %d cells\n", total_width);
-    fprintf(stderr, "  C2 spacings: 0-bit=%d, 1-bit=%d cells\n", spacing_0, spacing_1);
+    fprintf(stderr, "  CTS: %d productions, %d-bit data word\n",
+            cts->num_productions, data_len);
+    fprintf(stderr, "  R110 tape: %d cells (%d per 0-bit, %d per 1-bit)\n",
+            total_width, spacing_0, spacing_1);
 
     return enc;
 }

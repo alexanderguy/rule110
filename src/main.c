@@ -280,8 +280,8 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     }
 
     R110Encoding *enc = encode_cts_to_r110(cr->cts);
-    if (!enc || !enc->cells) {
-        fprintf(stderr, "R110 encoding produced no cells (stub mode)\n");
+    if (!enc) {
+        fprintf(stderr, "R110 encoding failed\n");
         r110_encoding_destroy(enc);
         compile_result_destroy(cr);
         free(code);
@@ -323,7 +323,8 @@ static int run_r110_mode(const char *program_text, DisplayMode mode, int color, 
     delay.tv_nsec = (delay_ms % 1000) * 1000000L;
 
     int gen_count = 0;
-    int max_gen = generations > 0 ? generations : 1000;
+    int infinite = (generations == 0);
+    int max_gen = infinite ? INT_MAX : generations;
 
     display_push_generation(d, a->cells, a->ages, enc->width);
     gen_count++;
@@ -400,9 +401,17 @@ int main(int argc, char *argv[]) {
             }
             break;
         case 'e':
+            if (r110_mode) {
+                fprintf(stderr, "Error: -e and -r are mutually exclusive\n");
+                return 1;
+            }
             program_text = optarg;
             break;
         case 'r':
+            if (program_text) {
+                fprintf(stderr, "Error: -e and -r are mutually exclusive\n");
+                return 1;
+            }
             program_text = optarg;
             r110_mode = 1;
             break;

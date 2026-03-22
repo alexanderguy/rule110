@@ -19,8 +19,4 @@ void r110_encoding_destroy(R110Encoding *enc);
 /* Place pure ether on a cell array */
 void gliders_fill_ether(int *cells, int width);
 
-/* Place a single C2 glider at position pos (accumulates phase offset).
- * Returns the new ether phase after this glider. */
-int gliders_place_c2(int *cells, int width, int pos, int left_phase);
-
 #endif
