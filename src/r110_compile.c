@@ -428,50 +428,15 @@ static int *cts_to_r110(int **rules, int *rule_lens, int num_rules,
     return cells;
 }
 
-int *compile_program_to_r110(Instruction *code, int code_len, int *out_width) {
-    /* Walk the stack to find the final add's operands */
-    int stack[256];
-    int top = -1;
-    int last_a = -1, last_b = -1;
-
-    for (int i = 0; i < code_len; i++) {
-        switch (code[i].op) {
-        case OP_PUSH:
-            if (top < 255)
-                stack[++top] = code[i].operand;
-            break;
-        case OP_ADD:
-            if (top >= 1) {
-                int b = stack[top--];
-                int a = stack[top--];
-                last_a = a;
-                last_b = b;
-                stack[++top] = a + b;
-            }
-            break;
-        case OP_HALT:
-            break;
-        }
-    }
-
-    if (last_a < 0) {
-        fprintf(stderr, "r110_compile: no add instruction found\n");
-        *out_width = 0;
-        return NULL;
-    }
-
-    int expected = last_a + last_b;
-    fprintf(stderr, "R110 single-tape compilation:\n");
-    fprintf(stderr, "  final add: %d + %d = %d\n", last_a, last_b, expected);
-
-    /* Build CTS */
+int *compile_add_to_r110(int a, int b, int *out_width) {
+    /* Build CTS for this addition */
     int **rules = NULL;
     int *rule_lens = NULL;
     int num_rules = 0;
     int *init = NULL;
     int init_len = 0;
 
-    build_cts_for_add(last_a, last_b, &rules, &rule_lens, &num_rules,
+    build_cts_for_add(a, b, &rules, &rule_lens, &num_rules,
                       &init, &init_len);
 
     fprintf(stderr, "  CTS: %d productions, %d-bit data word\n",

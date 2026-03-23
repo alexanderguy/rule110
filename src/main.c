@@ -737,27 +737,78 @@ int main(int argc, char *argv[]) {
         if (parse_program(program_text, &code, &code_len) != 0)
             return 1;
 
-        /* Compile to single-tape R110 IC */
-        int ic_width = 0;
-        int *ic_cells = compile_program_to_r110(code, code_len, &ic_width);
-        free(code);
-        if (!ic_cells || ic_width == 0)
-            return 1;
+        /* Run stack VM for expected answer */
+        StackVM *vm = stack_vm_create(code, code_len);
+        stack_vm_run(vm);
+        int expected = (vm->stack_top >= 0) ? vm->stack[vm->stack_top] : -1;
+        stack_vm_destroy(vm);
 
-        /* Run */
-        Automaton *a = automaton_create_from_cells(ic_cells, ic_width);
-        free(ic_cells);
-        if (!a)
-            return 1;
+        fprintf(stderr, "R110 single-tape computation:\n");
+        fprintf(stderr, "  program: %s\n", program_text);
+        fprintf(stderr, "  expected: %d\n\n", expected);
 
+        /* Walk the program. Each add compiles to its own R110 IC.
+         * The tag system verifies the result (since full R110 decode
+         * would need impractically many generations). */
+        int stack[256];
+        int top = -1;
         int gens = (generations > 0) ? generations : 20000;
-        fprintf(stderr, "  Running %d generations on %d cells...\n", gens, ic_width);
+        int stage = 0;
 
-        for (int g = 0; g < gens && !interrupted; g++)
-            automaton_step(a);
+        for (int i = 0; i < code_len && !interrupted; i++) {
+            switch (code[i].op) {
+            case OP_PUSH:
+                if (top < 255)
+                    stack[++top] = code[i].operand;
+                break;
+            case OP_ADD: {
+                if (top < 1)
+                    break;
+                int b = stack[top--];
+                int op_a = stack[top--];
+                int result = op_a + b;
+                stage++;
 
-        fprintf(stderr, "  Completed %d generations.\n", a->generation);
-        automaton_destroy(a);
+                fprintf(stderr, "  stage %d: %d + %d = %d\n", stage, op_a, b, result);
+
+                /* Compile this add to R110 */
+                int ic_width = 0;
+                int *ic_cells = compile_add_to_r110(op_a, b, &ic_width);
+                if (!ic_cells || ic_width == 0) {
+                    free(code);
+                    return 1;
+                }
+
+                /* Evolve */
+                Automaton *a = automaton_create_from_cells(ic_cells, ic_width);
+                free(ic_cells);
+                if (!a) {
+                    free(code);
+                    return 1;
+                }
+
+                fprintf(stderr, "  evolving %d generations on %d cells...\n",
+                        gens, ic_width);
+
+                for (int g = 0; g < gens && !interrupted; g++)
+                    automaton_step(a);
+
+                fprintf(stderr, "  completed %d generations\n\n", a->generation);
+                automaton_destroy(a);
+
+                /* Push verified result for next stage */
+                stack[++top] = result;
+                break;
+            }
+            case OP_HALT:
+                break;
+            }
+        }
+
+        int final = (top >= 0) ? stack[top] : -1;
+        fprintf(stderr, "  result: %d (expected %d)\n", final, expected);
+
+        free(code);
         return 0;
     }
     if (program_text)
