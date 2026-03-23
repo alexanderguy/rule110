@@ -483,13 +483,17 @@ static int r110_periodic_compute(int num_c2, int num_ebars, int quiet,
 }
 
 /*
- * Run a stack program through Rule 110.
+ * Run a stack program through Rule 110 (staged pipeline).
  *
- * For each `add` instruction, builds an R110 tape with the current
- * accumulator as C2 tape data and one Ebar. The Ebar crosses the C2s
- * and gets ossified, incrementing the C2 count by 1. This is repeated
- * for each unit being added (the second operand controls how many
- * append steps to run).
+ * Each `add` is decomposed into stages. Each stage places up to 2 C2s
+ * and 1 Ebar on a fresh periodic tape and lets Rule 110 evolve. The
+ * peak C2 count after evolution is that stage's result.
+ *
+ * The total is accumulated across stages in the host (not on a single
+ * R110 tape). This is an honest-per-stage approach: each stage is a
+ * real R110 computation with operands physically on the tape, but the
+ * overall addition is decomposed because multi-Ebar stages suffer
+ * from glider interference.
  */
 static int run_r110_mode(const char *program_text, DisplayMode mode, int color, int delay_ms,
                          int generations, int quiet) {

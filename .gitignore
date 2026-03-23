@@ -17,3 +17,6 @@ test/test_multi_ossifier
 test/test_r110_compute
 test/test_periodic
 test/test_leader_full
+test/test_martinez
+test/test_cook_pipeline
+tmp/
