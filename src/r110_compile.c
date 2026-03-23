@@ -28,22 +28,34 @@ static BitArray ba_create(int initial_cap) {
     return ba;
 }
 
-static void ba_extend(BitArray *ba, const int *vals, int n) {
-    while (ba->len + n > ba->cap) {
+static int ba_grow(BitArray *ba, int needed) {
+    while (ba->len + needed > ba->cap)
         ba->cap *= 2;
-        ba->data = realloc(ba->data, (size_t)ba->cap * sizeof(int));
-    }
-    memcpy(ba->data + ba->len, vals, (size_t)n * sizeof(int));
-    ba->len += n;
+    int *tmp = realloc(ba->data, (size_t)ba->cap * sizeof(int));
+    if (!tmp)
+        return -1;
+    ba->data = tmp;
+    return 0;
 }
 
-static void ba_extend_bg(BitArray *ba, int start, int n) {
-    while (ba->len + n > ba->cap) {
-        ba->cap *= 2;
-        ba->data = realloc(ba->data, (size_t)ba->cap * sizeof(int));
-    }
+static int ba_extend(BitArray *ba, const int *vals, int n) {
+    if (n <= 0)
+        return 0;
+    if (ba_grow(ba, n) < 0)
+        return -1;
+    memcpy(ba->data + ba->len, vals, (size_t)n * sizeof(int));
+    ba->len += n;
+    return 0;
+}
+
+static int ba_extend_bg(BitArray *ba, int start, int n) {
+    if (n <= 0)
+        return 0;
+    if (ba_grow(ba, n) < 0)
+        return -1;
     for (int i = 0; i < n; i++)
         ba->data[ba->len++] = R110_BGI[((start - 1 + i) % 14 + 14) % 14];
+    return 0;
 }
 
 /* ---- Struct accessor ---- */
@@ -110,7 +122,8 @@ typedef struct {
     int x, y;
 } Pos;
 
-static Pos sadd(Pos cur, BitArray *bits, int dx, int dy, StructDef sd) {
+static Pos sadd(Pos cur, BitArray *bits, int dx, int dy, StructDef sd,
+                int *err) {
     int x1 = dx - cur.x;
     int y1 = dy - cur.y;
 
@@ -133,7 +146,8 @@ static Pos sadd(Pos cur, BitArray *bits, int dx, int dy, StructDef sd) {
             int sb_len = sd.blen[i];
 
             int pad_len = x1 + sx;
-            ba_extend_bg(bits, spl - x1 - sx, pad_len);
+            if (pad_len > 0)
+                ba_extend_bg(bits, spl - x1 - sx, pad_len);
             ba_extend(bits, sd.bits + sb_off, sb_len);
 
             Pos result;
@@ -144,8 +158,8 @@ static Pos sadd(Pos cur, BitArray *bits, int dx, int dy, StructDef sd) {
     }
 
     fprintf(stderr, "r110_compile: sadd failed to find y=%d\n", target_y);
-    Pos result = {cur.x, cur.y};
-    return result;
+    *err = 1;
+    return cur;
 }
 
 /* ---- Block spec: (dx, dy, struct_index) ---- */
@@ -239,53 +253,48 @@ static int *cts_to_r110(int **rules, int *rule_lens, int num_rules,
     for (int ri = 0; ri < num_rules; ri++) {
         int rlen = rule_lens[ri];
 
-        /* Determine which component configs to use */
-        int groups_cap = 32, groups_len = 0;
-        int (*groups)[16] = malloc((size_t)groups_cap * 16 * sizeof(int));
-        int *group_lens = malloc((size_t)groups_cap * sizeof(int));
+        /* Build flat list of component indices for this rule.
+         * Empty rule -> {2}
+         * Non-empty -> {1, 3, 5-bit0} then {4, 5-bit_i} for each subsequent bit.
+         * Max indices per rule: 3 + 2*(rlen-1) = 2*rlen+1 */
+        int comp_cap = rlen > 0 ? 2 * rlen + 1 : 1;
+        int *comp_idx = malloc((size_t)comp_cap * sizeof(int));
+        int comp_len = 0;
 
         if (rlen == 0) {
-            /* Empty rule -> single block type 2 */
-            groups[0][0] = 2;
-            group_lens[0] = 1;
-            groups_len = 1;
+            comp_idx[comp_len++] = 2;
         } else {
-            /* First bit: {1, 3, 5 - bit} */
-            groups[0][0] = 1;
-            groups[0][1] = 3;
-            groups[0][2] = 5 - rules[ri][0];
-            group_lens[0] = 3;
-            groups_len = 1;
-            /* Subsequent bits: {4, 5 - bit} */
+            comp_idx[comp_len++] = 1;
+            comp_idx[comp_len++] = 3;
+            comp_idx[comp_len++] = 5 - rules[ri][0];
             for (int bi = 1; bi < rlen; bi++) {
-                groups[groups_len][0] = 4;
-                groups[groups_len][1] = 5 - rules[ri][bi];
-                group_lens[groups_len] = 2;
-                groups_len++;
+                comp_idx[comp_len++] = 4;
+                comp_idx[comp_len++] = 5 - rules[ri][bi];
             }
         }
 
-        /* Expand each integer a -> partition(C[a], 3) -> block specs */
-        for (int gi = 0; gi < groups_len; gi++) {
-            for (int ii = 0; ii < group_lens[gi]; ii++) {
-                int a = groups[gi][ii];
-                int c_len;
-                const int *c = get_c(a, &c_len);
+        /* Expand each component index a -> partition(C[a], 3) -> block specs */
+        for (int ci = 0; ci < comp_len; ci++) {
+            int a = comp_idx[ci];
+            int c_len;
+            const int *c = get_c(a, &c_len);
+            if (!c)
+                continue;
 
-                for (int ti = 0; ti < c_len; ti += 3) {
-                    if (g1_len >= g1_cap) {
-                        g1_cap *= 2;
-                        g1 = realloc(g1, (size_t)g1_cap * sizeof(BlockSpec));
-                    }
-                    g1[g1_len].dx = c[ti];
-                    g1[g1_len].dy = c[ti + 1];
-                    g1[g1_len].struct_idx = c[ti + 2];
-                    g1_len++;
+            for (int ti = 0; ti < c_len; ti += 3) {
+                if (g1_len >= g1_cap) {
+                    g1_cap *= 2;
+                    BlockSpec *tmp = realloc(g1, (size_t)g1_cap * sizeof(BlockSpec));
+                    if (!tmp) { free(comp_idx); free(g1); *out_width = 0; return NULL; }
+                    g1 = tmp;
                 }
+                g1[g1_len].dx = c[ti];
+                g1[g1_len].dy = c[ti + 1];
+                g1[g1_len].struct_idx = c[ti + 2];
+                g1_len++;
             }
         }
-        free(groups);
-        free(group_lens);
+        free(comp_idx);
     }
 
     /* Step 2: MapThread optimization */
@@ -347,11 +356,17 @@ static int *cts_to_r110(int **rules, int *rule_lens, int num_rules,
     }
 
     /* Step 6: Fold sadd over g2 to build b3 */
+    int sadd_err = 0;
     BitArray b3 = ba_create(g2_len * 100);
     Pos cur = {x1, y1};
-    for (int i = 0; i < g2_len; i++) {
+    for (int i = 0; i < g2_len && !sadd_err; i++) {
         StructDef sd = get_struct(g2[i].struct_idx);
-        cur = sadd(cur, &b3, g2[i].dx, g2[i].dy, sd);
+        cur = sadd(cur, &b3, g2[i].dx, g2[i].dy, sd, &sadd_err);
+    }
+    if (sadd_err) {
+        free(g1); free(g1_orig); free(g2); free(b3.data);
+        *out_width = 0;
+        return NULL;
     }
     Pos g3_pos = cur;
 
@@ -368,10 +383,10 @@ static int *cts_to_r110(int **rules, int *rule_lens, int num_rules,
     BitArray b1 = ba_create(sp * 28 * 3 + 1000);
     Pos b1_cur = {17, 1};
     StructDef s5 = get_struct(5);
-    for (int rep = 0; rep < 3; rep++) {
+    for (int rep = 0; rep < 3 && !sadd_err; rep++) {
         int dxs[] = {sp * 28 + 6, 398, 342, 370};
-        for (int j = 0; j < 4; j++)
-            b1_cur = sadd(b1_cur, &b1, dxs[j], 1, s5);
+        for (int j = 0; j < 4 && !sadd_err; j++)
+            b1_cur = sadd(b1_cur, &b1, dxs[j], 1, s5, &sadd_err);
     }
     ba_extend_bg(&b1, 4, 11);
 
