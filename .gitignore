@@ -20,4 +20,5 @@ test/test_leader_full
 test/test_martinez
 test/test_martinez_compute
 test/test_cook_pipeline
+test/test_programmable_r110
 tmp/
