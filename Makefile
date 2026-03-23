@@ -77,6 +77,9 @@ test/test_martinez_compute: test/test_martinez_compute.c src/automaton.c
 test/test_programmable_r110: test/test_programmable_r110.c src/automaton.c
 	$(CC) $(CFLAGS) -O2 -o $@ $^
 
+test/test_cts_encode: test/test_cts_encode.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
 
 test: $(TEST_BINS)
 	@failed=0; \
