@@ -16,3 +16,4 @@ test/test_tracker
 test/test_multi_ossifier
 test/test_r110_compute
 test/test_periodic
+test/test_leader_full
