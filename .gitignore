@@ -22,4 +22,5 @@ test/test_martinez_compute
 test/test_cook_pipeline
 test/test_programmable_r110
 test/test_cts_encode
+test/test_compiled_r110
 tmp/
