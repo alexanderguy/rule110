@@ -3,6 +3,7 @@
 #include "cyclic_tag.h"
 #include "display.h"
 #include "gliders.h"
+#include "r110_compile.h"
 #include "stack_lang.h"
 #include <limits.h>
 #include <signal.h>
@@ -34,7 +35,8 @@ static void print_usage(const char *prog) {
             "  -p PRESET       single-right | single-center | random | ether\n"
             "  -m MODE         simple | halfblock | braille\n"
             "  -e PROGRAM      stack program via CTS (e.g. \"push 2; push 3; add\")\n"
-            "  -r PROGRAM      stack program via Rule 110 encoding\n"
+            "  -r PROGRAM      stack program via Rule 110 (staged pipeline)\n"
+            "  -R PROGRAM      stack program via Rule 110 (single-tape)\n"
             "  -q              quiet (no visualization)\n"
             "  -c              enable color\n"
             "  -h              help\n",
@@ -639,10 +641,10 @@ int main(int argc, char *argv[]) {
     int quiet = 0;
     int width_override = 0;
     const char *program_text = NULL;
-    int r110_mode = 0;
+    int r110_mode = 0;   /* 1 = staged, 2 = single-tape */
 
     int opt;
-    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:r:qch")) != -1) {
+    while ((opt = getopt(argc, argv, "w:g:d:p:m:e:r:R:qch")) != -1) {
         switch (opt) {
         case 'w':
             term_width = atoi(optarg);
@@ -689,11 +691,19 @@ int main(int argc, char *argv[]) {
             break;
         case 'r':
             if (program_text) {
-                fprintf(stderr, "Error: -e and -r are mutually exclusive\n");
+                fprintf(stderr, "Error: -e, -r, -R are mutually exclusive\n");
                 return 1;
             }
             program_text = optarg;
             r110_mode = 1;
+            break;
+        case 'R':
+            if (program_text) {
+                fprintf(stderr, "Error: -e, -r, -R are mutually exclusive\n");
+                return 1;
+            }
+            program_text = optarg;
+            r110_mode = 2;
             break;
         case 'q':
             quiet = 1;
@@ -719,8 +729,37 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    if (program_text && r110_mode)
+    if (program_text && r110_mode == 1)
         return run_r110_mode(program_text, mode, color, delay_ms, generations, quiet);
+    if (program_text && r110_mode == 2) {
+        Instruction *code = NULL;
+        int code_len = 0;
+        if (parse_program(program_text, &code, &code_len) != 0)
+            return 1;
+
+        /* Compile to single-tape R110 IC */
+        int ic_width = 0;
+        int *ic_cells = compile_program_to_r110(code, code_len, &ic_width);
+        free(code);
+        if (!ic_cells || ic_width == 0)
+            return 1;
+
+        /* Run */
+        Automaton *a = automaton_create_from_cells(ic_cells, ic_width);
+        free(ic_cells);
+        if (!a)
+            return 1;
+
+        int gens = (generations > 0) ? generations : 20000;
+        fprintf(stderr, "  Running %d generations on %d cells...\n", gens, ic_width);
+
+        for (int g = 0; g < gens && !interrupted; g++)
+            automaton_step(a);
+
+        fprintf(stderr, "  Completed %d generations.\n", a->generation);
+        automaton_destroy(a);
+        return 0;
+    }
     if (program_text)
         return run_program_mode(program_text, mode, color, delay_ms, term_width);
 

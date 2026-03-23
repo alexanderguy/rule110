@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -Wall -Wextra -Werror -std=c11 -pedantic
 
-SRCS = src/main.c src/automaton.c src/display.c src/cyclic_tag.c src/stack_lang.c src/compiler.c src/gliders.c
+SRCS = src/main.c src/automaton.c src/display.c src/cyclic_tag.c src/stack_lang.c src/compiler.c src/gliders.c src/r110_compile.c
 OBJS = $(SRCS:.c=.o)
 
 TEST_SRCS = $(wildcard test/test_*.c)
