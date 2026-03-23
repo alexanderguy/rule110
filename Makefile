@@ -71,6 +71,10 @@ test/test_martinez: test/test_martinez.c src/automaton.c
 test/test_cook_pipeline: test/test_cook_pipeline.c src/automaton.c
 	$(CC) $(CFLAGS) -O2 -o $@ $^
 
+test/test_martinez_compute: test/test_martinez_compute.c src/automaton.c
+	$(CC) $(CFLAGS) -O2 -o $@ $^
+
+
 test: $(TEST_BINS)
 	@failed=0; \
 	for t in $(TEST_BINS); do \
